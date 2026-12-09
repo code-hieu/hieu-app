@@ -8,11 +8,7 @@ const CONTAINER: &str = r#"<container xmlns="urn:oasis:names:tc:opendocument:xml
     <rootfiles><rootfile full-path="OPS/package/book.opf" media-type="application/oebps-package+xml"/></rootfiles>
 </container>"#;
 
-pub(in crate::document::epub) fn book(
-    manifest: &str,
-    spine: &str,
-    entries: &[(&str, &[u8])],
-) -> Vec<u8> {
+fn book(manifest: &str, spine: &str, entries: &[(&str, &[u8])]) -> Vec<u8> {
     let mut zip = ZipWriter::new(Cursor::new(Vec::new()));
     let stored = SimpleFileOptions::default().compression_method(CompressionMethod::Stored);
     let deflated = SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
