@@ -1,8 +1,5 @@
-use std::io::{Cursor, Write};
-
-use zip::{CompressionMethod, ZipWriter, write::SimpleFileOptions};
-
-use super::{Document, EpubDocument, EpubError, EpubLocation, TextNodeId, TextOffset};
+use super::archive::tests::{book, spine_order_book};
+use super::{Document, EpubDocument, EpubLocation, TextNodeId, TextOffset};
 
 pub(in crate::document) fn location(
     spine_index: usize,
@@ -16,73 +13,21 @@ pub(in crate::document) fn location(
     }
 }
 
-const CONTAINER: &str = r#"<container xmlns="urn:oasis:names:tc:opendocument:xmlns:container">
-    <rootfiles><rootfile full-path="OPS/package/book.opf" media-type="application/oebps-package+xml"/></rootfiles>
-</container>"#;
-
-fn book(manifest: &str, spine: &str, entries: &[(&str, &[u8])]) -> EpubDocument {
-    let mut zip = ZipWriter::new(Cursor::new(Vec::new()));
-    let stored = SimpleFileOptions::default().compression_method(CompressionMethod::Stored);
-    let deflated = SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
-    zip.start_file("mimetype", stored).unwrap();
-    zip.write_all(b"application/epub+zip").unwrap();
-    zip.start_file("META-INF/container.xml", deflated).unwrap();
-    zip.write_all(CONTAINER.as_bytes()).unwrap();
-    zip.start_file("OPS/package/book.opf", deflated).unwrap();
-    write!(
-        zip,
-        r#"<package xmlns="http://www.idpf.org/2007/opf" xmlns:dc="http://purl.org/dc/elements/1.1/">
-            <metadata><dc:title> A &amp; B </dc:title><dc:creator>An Author</dc:creator></metadata>
-            <manifest>{manifest}</manifest><spine>{spine}</spine>
-        </package>"#
-    )
-    .unwrap();
-    for &(path, bytes) in entries {
-        zip.start_file(path, deflated).unwrap();
-        zip.write_all(bytes).unwrap();
-    }
-    EpubDocument::new(zip.finish().unwrap().into_inner())
-}
-
 fn single_chapter(body: &str) -> EpubDocument {
     let chapter =
         format!(r#"<html xmlns="http://www.w3.org/1999/xhtml"><body>{body}</body></html>"#);
-    book(
+    EpubDocument::new(book(
         r#"<item id="main" href="../text/main.xhtml" media-type="application/xhtml+xml"/>"#,
         r#"<itemref idref="main"/>"#,
         &[("OPS/text/main.xhtml", chapter.as_bytes())],
-    )
+    ))
 }
 
 #[test]
-fn follows_spine_order_including_nonlinear_items_but_not_off_spine_navigation() {
-    let epub = book(
-        r#"<item id="first" href="../text/part%20one.xhtml" media-type="application/xhtml+xml"/>
-           <item id="cover" href="cover.svg" media-type="image/svg+xml"/>
-           <item id="notes" href="notes.xhtml" media-type="application/xhtml+xml"/>
-           <item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/>"#,
-        r#"<itemref idref="first"/><itemref idref="cover"/><itemref idref="notes" linear="no"/>"#,
-        &[
-            (
-                "OPS/package/nav.xhtml",
-                b"<html><body>Contents</body></html>",
-            ),
-            (
-                "OPS/package/notes.xhtml",
-                b"<html><body>Notes</body></html>",
-            ),
-            (
-                "OPS/text/part one.xhtml",
-                b"<html><body>First</body></html>",
-            ),
-            ("OPS/package/cover.svg", b"<svg/>"),
-        ],
-    );
-    let extracted = epub.extract().unwrap();
+fn separates_chapters_and_maps_their_original_spine_indices() {
+    let extracted = EpubDocument::new(spine_order_book()).extract().unwrap();
 
     assert_eq!(extracted.plaintext, "First\n\nNotes");
-    assert_eq!(extracted.metadata.title.as_deref(), Some("A & B"));
-    assert_eq!(extracted.metadata.author.as_deref(), Some("An Author"));
     assert!(extracted.word_boundaries.is_empty());
     assert!(extracted.sentence_boundaries.is_empty());
     let (before, after) = extracted.source_map.get_source_locations(TextOffset(6));
@@ -155,66 +100,4 @@ fn preserves_a_literal_space_at_an_inline_boundary() {
     let (before, after) = map.get_source_locations(TextOffset(2));
     assert!(before == Some(location(0, 0, 2)));
     assert!(after == Some(location(0, 1, 0)));
-}
-
-#[test]
-fn uses_local_xhtml_fallbacks_and_decodes_utf16_xml() {
-    let chapter = "<?xml version=\"1.0\" encoding=\"UTF-16\"?><html><body>café</body></html>";
-    let chapter = [0xff, 0xfe]
-        .into_iter()
-        .chain(chapter.encode_utf16().flat_map(u16::to_le_bytes))
-        .collect::<Vec<_>>();
-    let epub = book(
-        r#"<item id="foreign" href="image.svg" media-type="image/svg+xml" fallback="text"/>
-           <item id="text" href="text.xhtml" media-type="application/xhtml+xml"/>"#,
-        r#"<itemref idref="foreign"/>"#,
-        &[("OPS/package/text.xhtml", &chapter)],
-    );
-    assert_eq!(epub.extract().unwrap().plaintext, "café");
-}
-
-#[test]
-fn reports_invalid_entries_and_rejects_nonlocal_resource_paths() {
-    assert!(matches!(
-        EpubDocument::new(b"not a zip".as_slice()).extract(),
-        Err(EpubError::Archive(_))
-    ));
-    assert!(matches!(
-        single_chapter("<p>unclosed").extract(),
-        Err(EpubError::Xml { path, .. }) if path == "OPS/text/main.xhtml"
-    ));
-    for href in [
-        "https://example.com/chapter.xhtml",
-        "../../../outside.xhtml",
-    ] {
-        let epub = book(
-            &format!(r#"<item id="main" href="{href}" media-type="application/xhtml+xml"/>"#),
-            r#"<itemref idref="main"/>"#,
-            &[],
-        );
-        assert!(matches!(epub.extract(), Err(EpubError::Path(path)) if path == href));
-    }
-}
-
-#[test]
-fn accepts_legacy_doctypes_without_loading_or_expanding_dtd_entities() {
-    for (doctype, allowed) in [
-        (
-            r#"<!DOCTYPE html SYSTEM "http://example.com/xhtml.dtd">"#,
-            true,
-        ),
-        (r#"<!DOCTYPE html [<!ENTITY example "value">]>"#, false),
-    ] {
-        let chapter = format!("{doctype}<html><body>A &amp; B</body></html>");
-        let epub = book(
-            r#"<item id="main" href="main.xhtml" media-type="application/xhtml+xml"/>"#,
-            r#"<itemref idref="main"/>"#,
-            &[("OPS/package/main.xhtml", chapter.as_bytes())],
-        );
-        if allowed {
-            assert_eq!(epub.extract().unwrap().plaintext, "A & B");
-        } else {
-            assert!(matches!(epub.extract(), Err(EpubError::Structure { .. })));
-        }
-    }
 }
