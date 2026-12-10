@@ -39,5 +39,30 @@ jobs:
       - name: Run Clippy
         run: cargo +stable clippy --workspace --all-targets --locked -- -D clippy::all
 
-      - name: Run workspace tests
-        run: cargo +stable test --workspace --locked
+      - name: Install coverage tools
+        run: |
+          rustup component add llvm-tools --toolchain stable
+          cargo +stable install cargo-llvm-cov --version 0.9.4 --locked
+
+      - name: Run workspace tests and generate coverage
+        run: cargo +stable llvm-cov --workspace --locked --lcov --output-path target/lcov.info
+
+      - name: Run Rust documentation tests
+        run: cargo +stable test --workspace --locked --doc
+
+      - name: Upload LCOV artifact
+        if: ${{ env.ACT != 'true' }}
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: rust-coverage
+          path: target/lcov.info
+          if-no-files-found: error
+
+      - name: Upload coverage to Codecov
+        if: ${{ env.ACT != 'true' && github.ref == 'refs/heads/main' && env.CODECOV_TOKEN != '' }}
+        uses: codecov/codecov-action@v7.1.1
+        env:
+          CODECOV_TOKEN: ${{ secrets.CODECOV_TOKEN }}
+        with:
+          files: target/lcov.info
+          disable_search: true
