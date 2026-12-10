@@ -1,4 +1,4 @@
-use std::{collections::BTreeSet, range::Range};
+use std::{range::Range, str::FromStr};
 
 use source_map::SourceMap;
 
@@ -47,4 +47,21 @@ pub struct DocumentMetadata {
     language: Option<LanguageTag>,
 }
 
-pub enum LanguageTag {}
+/// A validated language tag, independent of the segmentation backend.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LanguageTag(String);
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+#[error("invalid language tag")]
+pub struct InvalidLanguageTag;
+
+impl FromStr for LanguageTag {
+    type Err = InvalidLanguageTag;
+
+    fn from_str(tag: &str) -> Result<Self, Self::Err> {
+        let locale = tag
+            .parse::<icu::locale::Locale>()
+            .map_err(|_| InvalidLanguageTag)?;
+        Ok(Self(locale.to_string()))
+    }
+}
