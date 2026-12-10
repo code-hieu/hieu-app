@@ -1,5 +1,7 @@
 use std::convert::Infallible;
 
+use proptest::prelude::*;
+
 use super::{MapRunError, SourceMap};
 use crate::document::{Document, DocumentMetadata, ExtractedDocument, TextOffset, epub};
 
@@ -122,6 +124,21 @@ fn converts_utf16_units_and_brackets_partial_characters() {
 }
 
 #[test]
+fn brackets_partial_character_at_shared_run_boundary() {
+    let mut map = SourceMap::<TestDocument>::empty();
+    // Plaintext is "éa"; source order is "aé".
+    map.map_run(TextOffset(0), 1, "é").unwrap();
+    map.map_run(TextOffset(2), 0, "a").unwrap();
+
+    assert_eq!(map.get_source_locations(TextOffset(1)), (Some(1), Some(2)));
+    assert_eq!(map.get_source_locations(TextOffset(2)), (Some(0), Some(2)));
+    assert_eq!(
+        map.get_text_offsets(1),
+        (Some(TextOffset(0)), Some(TextOffset(3)))
+    );
+}
+
+#[test]
 fn rejects_invalid_runs_without_changing_either_index() {
     let mut map = SourceMap::<TestDocument>::empty();
     map.map_run(TextOffset(10), 100, "hello").unwrap();
@@ -169,4 +186,116 @@ fn preserves_dom_node_boundaries_and_uses_utf16_offsets() {
         map.get_text_offsets(location(5, 8)),
         (Some(TextOffset(6)), Some(TextOffset(6)))
     );
+}
+
+#[derive(Debug)]
+struct GeneratedRun {
+    text: String,
+    text_gap: u64,
+    source_gap: u32,
+    source_order: u8,
+}
+
+fn generated_runs() -> impl Strategy<Value = Vec<GeneratedRun>> {
+    let character = prop_oneof![
+        3 => proptest::char::range(' ', '~'),
+        2 => proptest::sample::select(vec!['é', '\u{0301}', '字', '😀']),
+        1 => any::<char>(),
+    ];
+    let run = (
+        proptest::collection::vec(character, 1..=8),
+        0u64..=4,
+        0u32..=4,
+        any::<u8>(),
+    )
+        .prop_map(
+            |(characters, text_gap, source_gap, source_order)| GeneratedRun {
+                text: characters.into_iter().collect(),
+                text_gap,
+                source_gap,
+                source_order,
+            },
+        );
+    proptest::collection::vec(run, 0..=8)
+}
+
+fn reference_lookup<K: Copy + Ord, V: Copy + Ord>(
+    pairs: impl Iterator<Item = (usize, K, V)> + Clone,
+    point: K,
+) -> (Option<V>, Option<V>) {
+    // Inside a character, use that character's two boundaries even if another
+    // run shares one of them in the queried coordinate system.
+    for ((run, start, target_start), (next_run, end, target_end)) in
+        pairs.clone().zip(pairs.clone().skip(1))
+    {
+        if run == next_run && start < point && point < end {
+            return (Some(target_start), Some(target_end));
+        }
+    }
+
+    let pairs = pairs.map(|(_, position, target)| (position, target));
+    let before = pairs
+        .clone()
+        .filter(|&(position, _)| position <= point)
+        .max();
+    let after = pairs.filter(|&(position, _)| position >= point).min();
+
+    match (before, after) {
+        (Some((left, last)), Some((right, first))) if left == point && right == point => {
+            (Some(first), Some(last))
+        }
+        _ => (
+            before.map(|(_, value)| value),
+            after.map(|(_, value)| value),
+        ),
+    }
+}
+
+proptest! {
+    #[test]
+    fn both_lookups_match_flat_boundary_model(runs in generated_runs()) {
+        let mut source_order = (0..runs.len()).collect::<Vec<_>>();
+        source_order.sort_by_key(|&index| runs[index].source_order);
+
+        let mut source_starts = vec![0; runs.len()];
+        let mut source_end = 0;
+        for index in source_order {
+            let run = &runs[index];
+            let source_start = source_end + run.source_gap;
+            source_starts[index] = source_start;
+            source_end = source_start + run.text.encode_utf16().count() as u32;
+        }
+
+        let mut map = SourceMap::<TestDocument>::empty();
+        let mut pairs = Vec::new();
+        let mut text_end = 0;
+        for (index, (run, source_start)) in runs.iter().zip(source_starts).enumerate() {
+            let text_start = text_end + run.text_gap;
+            map.map_run(TextOffset(text_start), source_start, &run.text).unwrap();
+            let boundaries = run.text.char_indices().map(|(byte, _)| byte);
+            for byte in boundaries.chain([run.text.len()]) {
+                let text_offset = TextOffset(text_start + byte as u64);
+                let source_offset = source_start + run.text[..byte].encode_utf16().count() as u32;
+                pairs.push((index, text_offset, source_offset));
+            }
+            text_end = text_start + run.text.len() as u64;
+        }
+
+        for query in 0..=text_end + 1 {
+            let offset = TextOffset(query);
+            prop_assert_eq!(
+                map.get_source_locations(offset),
+                reference_lookup(pairs.iter().copied(), offset),
+                "plaintext byte {}", query,
+            );
+        }
+        for offset in 0..=source_end + 1 {
+            let reversed = pairs.iter().map(|&(run, text, source)| (run, source, text));
+            prop_assert_eq!(
+                map.get_text_offsets(offset),
+                reference_lookup(reversed, offset),
+                "source UTF-16 offset {}", offset,
+            );
+        }
+    }
 }
