@@ -1,0 +1,43 @@
+name: CI
+
+on: push
+
+permissions:
+  contents: read
+
+jobs:
+  rust:
+    name: Rust workspace
+    runs-on: ubuntu-24.04
+
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install Rust, Clippy, and rustfmt
+        shell: bash
+        run: |
+          if ! command -v rustup >/dev/null 2>&1; then
+            curl --proto '=https' --tlsv1.2 --retry 3 -fsSL https://sh.rustup.rs \
+              | sh -s -- -y --no-modify-path --default-toolchain none
+            cargo_bin="${CARGO_HOME:-$HOME/.cargo}/bin"
+            export PATH="$cargo_bin:$PATH"
+            printf '%s\n' "$cargo_bin" >> "$GITHUB_PATH"
+          fi
+          rustup toolchain install stable --profile minimal --component clippy --component rustfmt
+
+      - name: Check formatting
+        run: cargo +stable fmt --all --check
+
+      - name: Install Tauri system dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libdbus-1-dev libgtk-3-dev libwebkit2gtk-4.1-dev libx11-dev libxdo-dev
+
+      - name: Run Clippy
+        run: cargo +stable clippy --workspace --all-targets --locked -- -D clippy::all
+
+      - name: Run workspace tests
+        run: cargo +stable test --workspace --locked
