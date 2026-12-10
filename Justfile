@@ -1,0 +1,19 @@
+# Run the Tauri app and its frontend dev server.
+run:
+    npm run tauri dev
+
+# Run GitHub Actions locally in Docker.
+ci:
+    act push -W .github/workflows/ci.yml -j rust -P ubuntu-24.04=catthehacker/ubuntu:act-24.04
+
+# Run all Rust workspace tests.
+test-backend:
+    cargo test --workspace --locked
+
+# Type-check the frontend and run its test script if configured.
+test-frontend:
+    npm run check
+    npm run test --if-present
+
+# Run backend and frontend checks.
+test: test-backend test-frontend
