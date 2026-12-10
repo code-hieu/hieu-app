@@ -3,6 +3,7 @@ use std::{collections::BTreeSet, range::Range};
 use source_map::SourceMap;
 
 mod epub;
+mod segmentation;
 mod source_map;
 mod txt;
 
