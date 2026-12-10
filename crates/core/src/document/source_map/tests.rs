@@ -18,8 +18,6 @@ impl Document for TestDocument {
             },
             plaintext: String::new(),
             source_map: SourceMap::empty(),
-            word_boundaries: Default::default(),
-            sentence_boundaries: Default::default(),
         })
     }
 

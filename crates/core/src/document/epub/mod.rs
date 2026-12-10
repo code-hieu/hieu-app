@@ -94,8 +94,6 @@ impl Document for EpubDocument {
             metadata,
             plaintext,
             source_map,
-            word_boundaries: Default::default(),
-            sentence_boundaries: Default::default(),
         })
     }
 

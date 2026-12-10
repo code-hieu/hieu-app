@@ -32,8 +32,6 @@ impl Document for TxtDocument {
             },
             plaintext: self.text.clone(),
             source_map,
-            word_boundaries: Default::default(),
-            sentence_boundaries: Default::default(),
         })
     }
 

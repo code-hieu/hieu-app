@@ -38,8 +38,6 @@ pub struct ExtractedDocument<D: Document> {
     metadata: DocumentMetadata,
     plaintext: String,
     source_map: SourceMap<D>,
-    word_boundaries: BTreeSet<TextSpan>,
-    sentence_boundaries: BTreeSet<TextSpan>,
 }
 
 pub struct DocumentMetadata {
