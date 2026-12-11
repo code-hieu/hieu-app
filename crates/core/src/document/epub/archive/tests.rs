@@ -9,6 +9,7 @@ use super::{Archive, EpubError};
 const CONTAINER: &str = r#"<container xmlns="urn:oasis:names:tc:opendocument:xmlns:container">
     <rootfiles><rootfile full-path="OPS/package/book.opf" media-type="application/oebps-package+xml"/></rootfiles>
 </container>"#;
+const SVG: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg"/>"#;
 
 fn book(manifest: &str, spine: &str, entries: &[(&str, &[u8])]) -> Vec<u8> {
     let mut zip = ZipWriter::new(Cursor::new(Vec::new()));
@@ -177,6 +178,28 @@ fn shuffled_archive_orders() -> impl Strategy<Value = (usize, usize, Vec<usize>,
     })
 }
 
+fn visit_bodies(bytes: &[u8]) -> Result<Vec<(usize, String)>, EpubError> {
+    let (mut archive, _) = Archive::open(bytes)?;
+    let mut visits = Vec::new();
+    archive.for_each_xhtml_body(|index, body| {
+        visits.push((index, body.text().unwrap().to_owned()));
+        Ok(())
+    })?;
+    Ok(visits)
+}
+
+fn fallback_manifest(targets: impl IntoIterator<Item = usize>) -> String {
+    let mut manifest = String::new();
+    for (index, target) in targets.into_iter().enumerate() {
+        write!(
+            manifest,
+            r#"<item id="link-{index}" href="link-{index}.svg" media-type="image/svg+xml" fallback="link-{target}"/>"#,
+        )
+        .unwrap();
+    }
+    manifest
+}
+
 proptest! {
     #[test]
     fn chapter_visits_follow_the_spine_not_manifest_or_zip_order(
@@ -222,15 +245,44 @@ proptest! {
             })
             .collect::<Vec<_>>();
         let bytes = book(&manifest, &spine, &entries);
-        let (mut archive, _) = Archive::open(&bytes).unwrap();
-        let mut visits = Vec::new();
-        archive
-            .for_each_xhtml_body(|index, body| {
-                visits.push((index, body.text().unwrap().to_owned()));
-                Ok(())
-            })
-            .unwrap();
+        prop_assert_eq!(visit_bodies(&bytes).unwrap(), expected);
+    }
 
-        prop_assert_eq!(visits, expected);
+    #[test]
+    fn resolves_xhtml_fallback_at_the_original_spine_index(
+        links in 1usize..=8,
+        skipped in 0usize..=3,
+    ) {
+        let mut manifest = fallback_manifest(1..=links);
+        write!(
+            manifest,
+            r#"<item id="link-{links}" href="../text/fallback.xhtml" media-type="application/xhtml+xml"/>"#,
+        ).unwrap();
+
+        let mut spine = String::new();
+        let mut svg_paths = (0..links)
+            .map(|index| format!("OPS/package/link-{index}.svg"))
+            .collect::<Vec<_>>();
+        for index in 0..skipped {
+            write!(
+                manifest,
+                r#"<item id="skip-{index}" href="skip-{index}.svg" media-type="image/svg+xml"/>"#,
+            ).unwrap();
+            write!(spine, r#"<itemref idref="skip-{index}"/>"#).unwrap();
+            svg_paths.push(format!("OPS/package/skip-{index}.svg"));
+        }
+        spine.push_str(r#"<itemref idref="link-0"/>"#);
+
+        let mut entries = svg_paths
+            .iter()
+            .map(|path| (path.as_str(), SVG))
+            .collect::<Vec<_>>();
+        let marker = format!("Fallback after {links} hops");
+        let xhtml =
+            format!(r#"<html xmlns="http://www.w3.org/1999/xhtml"><body>{marker}</body></html>"#);
+        entries.push(("OPS/text/fallback.xhtml", xhtml.as_bytes()));
+
+        let bytes = book(&manifest, &spine, &entries);
+        prop_assert_eq!(visit_bodies(&bytes).unwrap(), [(skipped, marker)]);
     }
 }
