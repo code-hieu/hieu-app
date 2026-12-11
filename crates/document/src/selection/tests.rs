@@ -1,5 +1,7 @@
+use proptest::prelude::*;
+
 use crate::{
-    Document, DocumentMetadata, ExtractedDocument, SourceMap, TextOffset,
+    Document, DocumentMetadata, ExtractedDocument, SourceMap, TextOffset, TextSpan,
     epub::{EpubDocument, tests::location},
     txt::TxtDocument,
 };
@@ -445,4 +447,83 @@ fn selection_and_context_strings_partition_the_contextual_range() {
     assert!(selection.actual.source.end == location(0, 1, 8));
     assert!(selection.contextual.source.start == location(0, 0, 0));
     assert!(selection.contextual.source.end == location(0, 2, 4));
+}
+
+fn selection_input() -> impl Strategy<Value = (String, TextOffset, TextOffset)> {
+    let word = proptest::sample::select(vec!["a", "café", "e\u{0301}lan", "𐐀é", "世界", "مرحبا"]);
+    let sentence = prop_oneof![
+        4 => prop::collection::vec(word, 1..5).prop_map(|words| format!("{}!", words.join(" "))),
+        1 => Just("שלום.World is big.".to_owned()),
+        1 => Just("… 👩‍🔬 ?".to_owned()),
+    ];
+    prop::collection::vec(sentence, 0..5)
+        .prop_map(|sentences| sentences.join("\n\n"))
+        .prop_flat_map(|plaintext| {
+            let end = TextOffset(plaintext.len() as u64);
+            let mut boundaries = vec![end];
+            let mut edges = vec![TextOffset(0), end];
+            for (offset, character) in plaintext.char_indices() {
+                boundaries.push(TextOffset(offset as u64));
+                if character.is_whitespace() || character.is_ascii_punctuation() {
+                    edges.push(TextOffset(offset as u64));
+                    edges.push(TextOffset((offset + character.len_utf8()) as u64));
+                }
+            }
+            let position = prop_oneof![
+                proptest::sample::select(boundaries),
+                proptest::sample::select(edges),
+            ]
+            .boxed();
+            (Just(plaintext), position.clone(), position)
+        })
+}
+
+fn slice_at(plaintext: &str, span: TextSpan) -> Option<&str> {
+    plaintext.get(span.start.0 as usize..span.end.0 as usize)
+}
+
+proptest! {
+    #[test]
+    fn selected_ranges_and_strings_agree_and_respect_separate_budgets(
+        (plaintext, anchor, focus) in selection_input(),
+        selection_budget in 0usize..70,
+        context_budget in 0usize..70,
+        context_sentences in 0usize..5,
+    ) {
+        let document = TxtDocument::new(plaintext.as_str()).extract().unwrap().segment(None);
+        let document_chars = plaintext.chars().count();
+
+        for (selection_budget, context_budget) in [
+            (selection_budget, context_budget),
+            (document_chars, document_chars),
+        ] {
+            let Some(selection) = document.select(
+                anchor, focus, selection_budget, context_sentences, context_budget,
+            ) else { continue };
+
+            prop_assert_eq!(selection.requested.text.start, anchor.min(focus));
+            prop_assert_eq!(selection.requested.text.end, anchor.max(focus));
+            for range in [&selection.requested, &selection.actual, &selection.contextual] {
+                prop_assert!(slice_at(&plaintext, range.text).is_some(), "invalid range: {:?}", range.text);
+                prop_assert_eq!(range.source, range.text);
+            }
+
+            let actual = selection.actual.text;
+            let context = selection.contextual.text;
+            prop_assert!(context.start <= actual.start && actual.start < actual.end && actual.end <= context.end);
+            prop_assert_eq!(Some(selection.text.as_str()), slice_at(&plaintext, actual));
+            prop_assert_eq!(
+                Some(selection.before.as_str()),
+                slice_at(&plaintext, (context.start..actual.start).into()),
+            );
+            prop_assert_eq!(
+                Some(selection.after.as_str()),
+                slice_at(&plaintext, (actual.end..context.end).into()),
+            );
+            let reconstructed = [selection.before.as_str(), &selection.text, &selection.after].concat();
+            prop_assert_eq!(Some(reconstructed.as_str()), slice_at(&plaintext, context));
+            prop_assert!(selection.text.chars().count() <= selection_budget);
+            prop_assert!(selection.before.chars().chain(selection.after.chars()).count() <= context_budget);
+        }
+    }
 }
