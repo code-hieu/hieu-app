@@ -226,6 +226,27 @@ fn shuffled_runs() -> impl Strategy<Value = (Vec<GeneratedRun>, Vec<usize>)> {
     })
 }
 
+fn splittable_runs() -> impl Strategy<Value = (Vec<GeneratedRun>, (usize, usize))> {
+    generated_runs(1..=8)
+        .prop_filter(
+            "at least one run has an interior character boundary",
+            |runs| runs.iter().any(|run| run.text.chars().nth(1).is_some()),
+        )
+        .prop_flat_map(|runs| {
+            let splits = runs
+                .iter()
+                .enumerate()
+                .flat_map(|(index, run)| {
+                    run.text
+                        .char_indices()
+                        .skip(1)
+                        .map(move |(byte, _)| (index, byte))
+                })
+                .collect::<Vec<_>>();
+            (Just(runs), proptest::sample::select(splits))
+        })
+}
+
 fn place_runs(runs: &[GeneratedRun]) -> (Vec<(TextOffset, u32)>, u64, u32) {
     let mut source_order = (0..runs.len()).collect::<Vec<_>>();
     source_order.sort_by_key(|&index| runs[index].source_order);
@@ -260,6 +281,32 @@ fn map_in_order(
             .unwrap();
     }
     map
+}
+
+fn assert_same_lookups(
+    first: &SourceMap<TestDocument>,
+    second: &SourceMap<TestDocument>,
+    text_end: u64,
+    source_end: u32,
+) -> proptest::test_runner::TestCaseResult {
+    for query in 0..=text_end + 1 {
+        let offset = TextOffset(query);
+        prop_assert_eq!(
+            first.get_source_locations(offset),
+            second.get_source_locations(offset),
+            "plaintext byte {}",
+            query,
+        );
+    }
+    for offset in 0..=source_end + 1 {
+        prop_assert_eq!(
+            first.get_text_offsets(offset),
+            second.get_text_offsets(offset),
+            "source UTF-16 offset {}",
+            offset,
+        );
+    }
+    Ok(())
 }
 
 fn reference_lookup<K: Copy + Ord, V: Copy + Ord>(
@@ -333,21 +380,28 @@ proptest! {
         let (starts, text_end, source_end) = place_runs(&runs);
         let ordered = map_in_order(&runs, &starts, 0..runs.len());
         let shuffled = map_in_order(&runs, &starts, order);
+        assert_same_lookups(&ordered, &shuffled, text_end, source_end)?;
+    }
 
-        for query in 0..=text_end + 1 {
-            let offset = TextOffset(query);
-            prop_assert_eq!(
-                ordered.get_source_locations(offset),
-                shuffled.get_source_locations(offset),
-                "plaintext byte {}", query,
-            );
+    #[test]
+    fn splitting_a_run_preserves_lookups((runs, (split_index, split_byte)) in splittable_runs()) {
+        let (starts, text_end, source_end) = place_runs(&runs);
+        let original = map_in_order(&runs, &starts, 0..runs.len());
+        let mut split = SourceMap::<TestDocument>::empty();
+
+        for (index, (run, (text_start, source_start))) in runs.iter().zip(starts).enumerate() {
+            if index != split_index {
+                split.map_run(text_start, source_start, &run.text).unwrap();
+                continue;
+            }
+
+            let (left, right) = run.text.split_at(split_byte);
+            let right_text_start = TextOffset(text_start.0 + left.len() as u64);
+            let right_source_start = source_start + left.encode_utf16().count() as u32;
+            split.map_run(text_start, source_start, left).unwrap();
+            split.map_run(right_text_start, right_source_start, right).unwrap();
         }
-        for offset in 0..=source_end + 1 {
-            prop_assert_eq!(
-                ordered.get_text_offsets(offset),
-                shuffled.get_text_offsets(offset),
-                "source UTF-16 offset {}", offset,
-            );
-        }
+
+        assert_same_lookups(&original, &split, text_end, source_end)?;
     }
 }
