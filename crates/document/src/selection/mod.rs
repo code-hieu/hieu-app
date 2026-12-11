@@ -71,9 +71,9 @@ pub struct Selection<D: Document> {
     requested: SelectionRange<D>,
     actual: SelectionRange<D>,
     contextual: SelectionRange<D>,
-    text: String,
-    before: String,
-    after: String,
+    pub(crate) text: String,
+    pub(crate) before: String,
+    pub(crate) after: String,
 }
 
 impl<D: Document> SegmentedDocument<D> {
