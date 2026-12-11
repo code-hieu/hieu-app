@@ -108,19 +108,19 @@ impl<D: Document> SegmentedDocument<D> {
         let map = self.extracted_document().source_map();
         let requested = SelectionRange::from_source(source, map)?;
 
-        let actual = {
-            let text = self.request_selection(&requested.text, direction, max_selection_chars)?;
-            SelectionRange::from_text(text, map)?
-        };
+        let actual = SelectionRange::from_text(
+            self.request_selection(&requested.text, direction, max_selection_chars)?,
+            map,
+        )?;
 
-        let contextual = {
-            let text = self.get_context(
+        let contextual = SelectionRange::from_text(
+            self.get_context(
                 &actual.text,
                 context_sentences,
                 max_additional_context_chars,
-            );
-            SelectionRange::from_text(text, map)?
-        };
+            ),
+            map,
+        )?;
 
         let text = todo!(); // Plaintext inside `actual.text`.
         let before = todo!(); // Plaintext from the start of `contextual.text` to the start of `actual.text`.
