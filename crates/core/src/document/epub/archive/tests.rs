@@ -11,7 +11,11 @@ const CONTAINER: &str = r#"<container xmlns="urn:oasis:names:tc:opendocument:xml
 </container>"#;
 const SVG: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg"/>"#;
 
-fn book(manifest: &str, spine: &str, entries: &[(&str, &[u8])]) -> Vec<u8> {
+pub(in crate::document::epub) fn book(
+    manifest: &str,
+    spine: &str,
+    entries: &[(&str, &[u8])],
+) -> Vec<u8> {
     let mut zip = ZipWriter::new(Cursor::new(Vec::new()));
     let stored = SimpleFileOptions::default().compression_method(CompressionMethod::Stored);
     let deflated = SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);

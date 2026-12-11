@@ -1,5 +1,9 @@
-use super::archive::tests::spine_order_book;
-use super::{Document, EpubDocument, EpubLocation, TextNodeId, TextOffset};
+use proptest::prelude::*;
+
+use crate::document::{LanguageTag, txt::TxtDocument};
+
+use super::archive::tests::{book, spine_order_book};
+use super::{Document, EpubDocument, EpubLocation, TextNodeId, TextOffset, XHTML_NS};
 
 pub(in crate::document) fn location(
     spine_index: usize,
@@ -21,4 +25,79 @@ fn separates_chapters_and_maps_their_original_spine_indices() {
     let (before, after) = extracted.source_map.get_source_locations(TextOffset(6));
     assert!(before == Some(location(0, 0, 5)));
     assert!(after == Some(location(2, 0, 0)));
+}
+
+fn unicode_fragment() -> impl Strategy<Value = &'static str> {
+    proptest::sample::select(vec![
+        "café",
+        "e\u{0301}lan",
+        "こんにちは",
+        "ภาษาไทย",
+        "世界",
+        "مرحبا",
+        "👩‍🔬",
+    ])
+}
+
+proptest! {
+    #[test]
+    fn epub_and_txt_agree_on_segmentation_and_epub_endpoints_round_trip(
+        first in unicode_fragment(),
+        second in unicode_fragment(),
+        third in unicode_fragment(),
+        whitespace in proptest::sample::select(vec!["  ", "\t ", "\n\t", " \r\n "]),
+        language in proptest::sample::select(vec!["en", "fr-CA", "ja", "th", "zh-Hant", "ar"]),
+    ) {
+        let first_chapter = format!(
+            r#"<html xmlns="{XHTML_NS}"><body><p><em>Read</em><span> </span><strong>this</strong>{whitespace}{first}.</p></body></html>"#,
+        );
+        let second_chapter = format!(
+            r#"<html xmlns="{XHTML_NS}"><body><p><em>{second}</em>{whitespace}{third}!</p></body></html>"#,
+        );
+        let zip = book(
+            r#"<item id="first" href="first.xhtml" media-type="application/xhtml+xml"/>
+               <item id="second" href="second.xhtml" media-type="application/xhtml+xml"/>"#,
+            r#"<itemref idref="first"/><itemref idref="second"/>"#,
+            &[
+                ("OPS/package/second.xhtml", second_chapter.as_bytes()),
+                ("OPS/package/first.xhtml", first_chapter.as_bytes()),
+            ],
+        );
+
+        let epub = EpubDocument::new(zip).extract().unwrap();
+        let expected = format!("Read this {first}.\n\n{second} {third}!");
+        prop_assert_eq!(epub.plaintext.as_str(), expected.as_str());
+        let txt = TxtDocument::new(epub.plaintext.as_str()).extract().unwrap();
+        let language = Some(language.parse::<LanguageTag>().unwrap());
+        let epub = epub.segment(language.clone());
+        let txt = txt.segment(language);
+
+        prop_assert_eq!(epub.word_boundaries(), txt.word_boundaries());
+        prop_assert_eq!(epub.sentence_boundaries(), txt.sentence_boundaries());
+
+        let map = &epub.extracted_document().source_map;
+        let read_end = TextOffset("Read".len() as u64);
+        let this_start = TextOffset("Read ".len() as u64);
+        prop_assert!(epub.word_boundaries().iter().any(|span| span.end == read_end));
+        prop_assert!(epub.word_boundaries().iter().any(|span| span.start == this_start));
+        let (read_end_before, read_end_after) = map.get_source_locations(read_end);
+        prop_assert!(read_end_before == Some(location(0, 0, 4)));
+        prop_assert!(read_end_after == Some(location(0, 1, 0)));
+        let (this_start_before, this_start_after) = map.get_source_locations(this_start);
+        prop_assert!(this_start_before == Some(location(0, 1, 1)));
+        prop_assert!(this_start_after == Some(location(0, 2, 0)));
+
+        for span in epub.word_boundaries().iter().chain(epub.sentence_boundaries()) {
+            let (_, start) = map.get_source_locations(span.start);
+            let (end, _) = map.get_source_locations(span.end);
+            prop_assert!(
+                start.is_some() && end.is_some(),
+                "missing source endpoint for {:?}", span,
+            );
+            let (start, end) = (start.unwrap(), end.unwrap());
+            prop_assert!(start < end, "source endpoints out of order for {:?}", span);
+            prop_assert_eq!(map.get_text_offsets(start), (Some(span.start), Some(span.start)));
+            prop_assert_eq!(map.get_text_offsets(end), (Some(span.end), Some(span.end)));
+        }
+    }
 }
