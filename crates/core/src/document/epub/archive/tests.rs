@@ -188,16 +188,19 @@ fn visit_bodies(bytes: &[u8]) -> Result<Vec<(usize, String)>, EpubError> {
     Ok(visits)
 }
 
-fn fallback_manifest(targets: impl IntoIterator<Item = usize>) -> String {
+fn fallback_resources(targets: impl IntoIterator<Item = usize>) -> (String, Vec<String>) {
     let mut manifest = String::new();
+    let mut paths = Vec::new();
     for (index, target) in targets.into_iter().enumerate() {
+        let href = format!("link-{index}.svg");
         write!(
             manifest,
-            r#"<item id="link-{index}" href="link-{index}.svg" media-type="image/svg+xml" fallback="link-{target}"/>"#,
+            r#"<item id="link-{index}" href="{href}" media-type="image/svg+xml" fallback="link-{target}"/>"#,
         )
         .unwrap();
+        paths.push(format!("OPS/package/{href}"));
     }
-    manifest
+    (manifest, paths)
 }
 
 proptest! {
@@ -253,16 +256,13 @@ proptest! {
         links in 1usize..=8,
         skipped in 0usize..=3,
     ) {
-        let mut manifest = fallback_manifest(1..=links);
+        let (mut manifest, mut svg_paths) = fallback_resources(1..=links);
         write!(
             manifest,
             r#"<item id="link-{links}" href="../text/fallback.xhtml" media-type="application/xhtml+xml"/>"#,
         ).unwrap();
 
         let mut spine = String::new();
-        let mut svg_paths = (0..links)
-            .map(|index| format!("OPS/package/link-{index}.svg"))
-            .collect::<Vec<_>>();
         for index in 0..skipped {
             write!(
                 manifest,
@@ -284,5 +284,32 @@ proptest! {
 
         let bytes = book(&manifest, &spine, &entries);
         prop_assert_eq!(visit_bodies(&bytes).unwrap(), [(skipped, marker)]);
+    }
+
+    #[test]
+    fn rejects_cyclic_fallbacks_without_visiting_a_body(
+        prefix_length in 0usize..=4,
+        cycle_length in 1usize..=5,
+    ) {
+        let links = prefix_length + cycle_length;
+        let (manifest, paths) = fallback_resources((1..links).chain([prefix_length]));
+        let entries = paths
+            .iter()
+            .map(|path| (path.as_str(), SVG))
+            .collect::<Vec<_>>();
+        let bytes = book(&manifest, r#"<itemref idref="link-0"/>"#, &entries);
+        let (mut archive, _) = Archive::open(&bytes).unwrap();
+        let mut visits = 0;
+        let result = archive.for_each_xhtml_body(|_, _| {
+            visits += 1;
+            Ok(())
+        });
+
+        prop_assert!(
+            matches!(&result, Err(EpubError::Structure { path, problem })
+                if path == "OPS/package/book.opf" && problem.contains("fallback chain")),
+            "expected a fallback chain error, got {:?}", result,
+        );
+        prop_assert_eq!(visits, 0);
     }
 }
