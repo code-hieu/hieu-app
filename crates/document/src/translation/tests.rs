@@ -19,22 +19,32 @@ fn sample_selection() -> Selection<TxtDocument> {
         .unwrap()
 }
 
-#[test]
-fn takes_the_selected_text_and_context_from_a_selection() {
-    let request = TranslationRequest::from_selection(&sample_selection());
+fn sample_request() -> TranslationRequest {
+    TranslationRequest::from_selection(
+        &sample_selection(),
+        "en".parse().unwrap(),
+        "fr-CA".parse().unwrap(),
+    )
+}
 
+#[test]
+fn takes_the_languages_selected_text_and_context_from_a_selection() {
+    let request = sample_request();
+
+    assert_eq!(request.from_language, "en".parse().unwrap());
+    assert_eq!(request.to_language, "fr-CA".parse().unwrap());
     assert_eq!(request.text, "pretty");
     assert_eq!(request.before, "It's ");
     assert_eq!(request.after, " short.");
 }
 
 #[test]
-fn serializes_the_selected_text_and_context_as_json() {
-    let request = TranslationRequest::from_selection(&sample_selection());
-
+fn serializes_the_languages_selected_text_and_context_as_json() {
     assert_eq!(
-        serde_json::to_value(&request).unwrap(),
+        serde_json::to_value(sample_request()).unwrap(),
         json!({
+            "from_language": "en",
+            "to_language": "fr-CA",
             "text": "pretty",
             "before": "It's ",
             "after": " short.",

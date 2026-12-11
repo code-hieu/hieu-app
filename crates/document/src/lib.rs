@@ -2,6 +2,7 @@
 
 use std::{range::Range, str::FromStr};
 
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use source_map::SourceMap;
 
 mod epub;
@@ -73,5 +74,19 @@ impl FromStr for LanguageTag {
             .parse::<icu::locale::Locale>()
             .map_err(|_| InvalidLanguageTag)?;
         Ok(Self(locale.to_string()))
+    }
+}
+
+impl Serialize for LanguageTag {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(&self.0)
+    }
+}
+
+impl<'de> Deserialize<'de> for LanguageTag {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        String::deserialize(deserializer)?
+            .parse()
+            .map_err(serde::de::Error::custom)
     }
 }
