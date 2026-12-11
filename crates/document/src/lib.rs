@@ -8,6 +8,7 @@ mod epub;
 mod segmentation;
 mod selection;
 mod source_map;
+mod translation;
 mod txt;
 
 #[cfg(test)]
