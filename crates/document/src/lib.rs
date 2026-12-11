@@ -6,6 +6,7 @@ use source_map::SourceMap;
 
 mod epub;
 mod segmentation;
+mod selection;
 mod source_map;
 mod txt;
 
@@ -16,6 +17,7 @@ mod tests;
 pub struct TextOffset(u64);
 
 type TextSpan = Range<TextOffset>;
+type SourceSpan<D: Document> = Range<D::SourceLocation>;
 
 pub trait Document: Sized {
     type SourceLocation: Clone + Eq + Ord;
@@ -41,6 +43,11 @@ pub struct ExtractedDocument<D: Document> {
     metadata: DocumentMetadata,
     plaintext: String,
     source_map: SourceMap<D>,
+}
+impl<D: Document> ExtractedDocument<D> {
+    pub fn source_map(&self) -> &SourceMap<D> {
+        &self.source_map
+    }
 }
 
 pub struct DocumentMetadata {
