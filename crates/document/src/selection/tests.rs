@@ -482,6 +482,89 @@ fn slice_at(plaintext: &str, span: TextSpan) -> Option<&str> {
     plaintext.get(span.start.0 as usize..span.end.0 as usize)
 }
 
+fn overlaps(left: TextSpan, right: TextSpan) -> bool {
+    left.start < right.end && right.start < left.end
+}
+
+fn encloses(outer: TextSpan, inner: TextSpan) -> bool {
+    outer.start <= inner.start && inner.end <= outer.end
+}
+
+/// Enumerates legal candidates in order of preference, without using the
+/// selection code's boundary searches or budget trimming.
+fn reference_candidates(
+    words: &[TextSpan],
+    sentences: &[TextSpan],
+    touched_words: &[TextSpan],
+    backwards: bool,
+) -> Vec<TextSpan> {
+    let (Some(first_word), Some(last_word)) = (touched_words.first(), touched_words.last()) else {
+        return Vec::new();
+    };
+    let anchor = if backwards { *last_word } else { *first_word };
+    let snapped = (first_word.start..last_word.end).into();
+    let touched_sentences: Vec<_> = sentences
+        .iter()
+        .copied()
+        .filter(|&sentence| overlaps(sentence, snapped))
+        .collect();
+    let byte_len = |span: &TextSpan| span.end.0 - span.start.0;
+    let mut candidates = Vec::new();
+
+    let anchor_sentence = if touched_sentences.len() > 1 {
+        let complete_sentences = sentences
+            .iter()
+            .enumerate()
+            .flat_map(|(index, first)| {
+                sentences[index..]
+                    .iter()
+                    .map(move |last| (first.start..last.end).into())
+            })
+            .filter(|&span| {
+                words
+                    .iter()
+                    .all(|&word| !overlaps(span, word) || encloses(span, word))
+            });
+        let expanded = complete_sentences
+            .clone()
+            .filter(|&span| encloses(span, snapped))
+            .min_by_key(byte_len)
+            .expect("the document's outer sentence boundaries cover all words");
+        candidates.extend(complete_sentences.filter(|&span| {
+            encloses(expanded, span)
+                && encloses(span, anchor)
+                && if backwards {
+                    span.end == expanded.end
+                } else {
+                    span.start == expanded.start
+                }
+        }));
+        candidates.sort_unstable_by_key(|span| std::cmp::Reverse(byte_len(span)));
+        if backwards {
+            touched_sentences.last()
+        } else {
+            touched_sentences.first()
+        }
+    } else {
+        None
+    };
+
+    let word_candidates_start = candidates.len();
+    candidates.extend(touched_words.iter().filter_map(|word| {
+        let span = if backwards {
+            (word.start..anchor.end).into()
+        } else {
+            (anchor.start..word.end).into()
+        };
+        anchor_sentence
+            .is_none_or(|&sentence| encloses(sentence, span))
+            .then_some(span)
+    }));
+    candidates[word_candidates_start..]
+        .sort_unstable_by_key(|span| std::cmp::Reverse(byte_len(span)));
+    candidates
+}
+
 proptest! {
     #[test]
     fn selected_ranges_and_strings_agree_and_respect_separate_budgets(
@@ -524,6 +607,50 @@ proptest! {
             prop_assert_eq!(Some(reconstructed.as_str()), slice_at(&plaintext, context));
             prop_assert!(selection.text.chars().count() <= selection_budget);
             prop_assert!(selection.before.chars().chain(selection.after.chars()).count() <= context_budget);
+        }
+    }
+
+    #[test]
+    fn selection_keeps_the_anchor_and_matches_legal_word_and_sentence_spans(
+        (plaintext, anchor, focus) in selection_input(),
+        random_budget in 0usize..70,
+    ) {
+        let document = TxtDocument::new(plaintext.as_str()).extract().unwrap().segment(None);
+        let request = (anchor.min(focus)..anchor.max(focus)).into();
+        let words = document.word_boundaries();
+        let sentences = document.sentence_boundaries();
+        let touched_words: Vec<_> = words.iter().copied().filter(|&word| overlaps(request, word)).collect();
+        let backwards = focus < anchor;
+        let first_touched = if backwards { touched_words.last() } else { touched_words.first() };
+        let candidates = reference_candidates(words, sentences, &touched_words, backwards);
+        let chars = |span| slice_at(&plaintext, span).unwrap().chars().count();
+        let mut budgets = vec![0, random_budget, plaintext.chars().count()];
+        if let Some(&word) = first_touched {
+            let word_chars = chars(word);
+            budgets.extend([word_chars - 1, word_chars, word_chars + 1]);
+        }
+        if let Some(&span) = candidates.first() {
+            let span_chars = chars(span);
+            budgets.extend([span_chars - 1, span_chars, span_chars + 1]);
+        }
+
+        for budget in budgets {
+            let actual = document.select(anchor, focus, budget, 0, 0).map(|selection| selection.actual.text);
+            let expected = candidates.iter().copied().find(|&span| chars(span) <= budget);
+            prop_assert_eq!(actual, expected, "anchor {:?}, focus {:?}, budget {}", anchor, focus, budget);
+            if first_touched.is_none_or(|&word| chars(word) > budget) {
+                prop_assert!(actual.is_none(), "there is no selectable anchor at this budget");
+            }
+
+            if let Some(span) = actual {
+                prop_assert!(first_touched.is_some_and(|&word| encloses(span, word)));
+                prop_assert!(words.iter().all(|&word| !overlaps(span, word) || encloses(span, word)));
+                let mut intersected = sentences.iter().copied().filter(|&sentence| overlaps(span, sentence));
+                if let Some(first) = intersected.next() && let Some(second) = intersected.next() {
+                    prop_assert!(encloses(span, first) && encloses(span, second));
+                    prop_assert!(intersected.all(|sentence| encloses(span, sentence)));
+                }
+            }
         }
     }
 }
