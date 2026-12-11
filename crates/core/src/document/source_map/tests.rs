@@ -1,4 +1,4 @@
-use std::convert::Infallible;
+use std::{convert::Infallible, ops::RangeInclusive};
 
 use proptest::prelude::*;
 
@@ -188,7 +188,7 @@ fn preserves_dom_node_boundaries_and_uses_utf16_offsets() {
     );
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 struct GeneratedRun {
     text: String,
     text_gap: u64,
@@ -196,7 +196,7 @@ struct GeneratedRun {
     source_order: u8,
 }
 
-fn generated_runs() -> impl Strategy<Value = Vec<GeneratedRun>> {
+fn generated_runs(count: RangeInclusive<usize>) -> impl Strategy<Value = Vec<GeneratedRun>> {
     let character = prop_oneof![
         3 => proptest::char::range(' ', '~'),
         2 => proptest::sample::select(vec!['é', '\u{0301}', '字', '😀']),
@@ -216,7 +216,50 @@ fn generated_runs() -> impl Strategy<Value = Vec<GeneratedRun>> {
                 source_order,
             },
         );
-    proptest::collection::vec(run, 0..=8)
+    proptest::collection::vec(run, count)
+}
+
+fn shuffled_runs() -> impl Strategy<Value = (Vec<GeneratedRun>, Vec<usize>)> {
+    generated_runs(2..=8).prop_flat_map(|runs| {
+        let indices = (0..runs.len()).collect::<Vec<_>>();
+        (Just(runs), Just(indices).prop_shuffle())
+    })
+}
+
+fn place_runs(runs: &[GeneratedRun]) -> (Vec<(TextOffset, u32)>, u64, u32) {
+    let mut source_order = (0..runs.len()).collect::<Vec<_>>();
+    source_order.sort_by_key(|&index| runs[index].source_order);
+
+    let mut starts = vec![(TextOffset(0), 0); runs.len()];
+    let mut source_end = 0;
+    for index in source_order {
+        let run = &runs[index];
+        let source_start = source_end + run.source_gap;
+        starts[index].1 = source_start;
+        source_end = source_start + run.text.encode_utf16().count() as u32;
+    }
+
+    let mut text_end = 0;
+    for (run, (text_start, _)) in runs.iter().zip(&mut starts) {
+        *text_start = TextOffset(text_end + run.text_gap);
+        text_end = text_start.0 + run.text.len() as u64;
+    }
+
+    (starts, text_end, source_end)
+}
+
+fn map_in_order(
+    runs: &[GeneratedRun],
+    starts: &[(TextOffset, u32)],
+    order: impl IntoIterator<Item = usize>,
+) -> SourceMap<TestDocument> {
+    let mut map = SourceMap::empty();
+    for index in order {
+        let (text_start, source_start) = starts[index];
+        map.map_run(text_start, source_start, &runs[index].text)
+            .unwrap();
+    }
+    map
 }
 
 fn reference_lookup<K: Copy + Ord, V: Copy + Ord>(
@@ -253,32 +296,17 @@ fn reference_lookup<K: Copy + Ord, V: Copy + Ord>(
 
 proptest! {
     #[test]
-    fn both_lookups_match_flat_boundary_model(runs in generated_runs()) {
-        let mut source_order = (0..runs.len()).collect::<Vec<_>>();
-        source_order.sort_by_key(|&index| runs[index].source_order);
-
-        let mut source_starts = vec![0; runs.len()];
-        let mut source_end = 0;
-        for index in source_order {
-            let run = &runs[index];
-            let source_start = source_end + run.source_gap;
-            source_starts[index] = source_start;
-            source_end = source_start + run.text.encode_utf16().count() as u32;
-        }
-
-        let mut map = SourceMap::<TestDocument>::empty();
+    fn both_lookups_match_flat_boundary_model(runs in generated_runs(0..=8)) {
+        let (starts, text_end, source_end) = place_runs(&runs);
+        let map = map_in_order(&runs, &starts, 0..runs.len());
         let mut pairs = Vec::new();
-        let mut text_end = 0;
-        for (index, (run, source_start)) in runs.iter().zip(source_starts).enumerate() {
-            let text_start = text_end + run.text_gap;
-            map.map_run(TextOffset(text_start), source_start, &run.text).unwrap();
+        for (index, (run, (text_start, source_start))) in runs.iter().zip(starts).enumerate() {
             let boundaries = run.text.char_indices().map(|(byte, _)| byte);
             for byte in boundaries.chain([run.text.len()]) {
-                let text_offset = TextOffset(text_start + byte as u64);
+                let text_offset = TextOffset(text_start.0 + byte as u64);
                 let source_offset = source_start + run.text[..byte].encode_utf16().count() as u32;
                 pairs.push((index, text_offset, source_offset));
             }
-            text_end = text_start + run.text.len() as u64;
         }
 
         for query in 0..=text_end + 1 {
@@ -294,6 +322,30 @@ proptest! {
             prop_assert_eq!(
                 map.get_text_offsets(offset),
                 reference_lookup(reversed, offset),
+                "source UTF-16 offset {}", offset,
+            );
+        }
+    }
+
+    #[test]
+    fn insertion_order_does_not_affect_lookups((runs, order) in shuffled_runs()) {
+        prop_assume!(!order.iter().copied().eq(0..runs.len()));
+        let (starts, text_end, source_end) = place_runs(&runs);
+        let ordered = map_in_order(&runs, &starts, 0..runs.len());
+        let shuffled = map_in_order(&runs, &starts, order);
+
+        for query in 0..=text_end + 1 {
+            let offset = TextOffset(query);
+            prop_assert_eq!(
+                ordered.get_source_locations(offset),
+                shuffled.get_source_locations(offset),
+                "plaintext byte {}", query,
+            );
+        }
+        for offset in 0..=source_end + 1 {
+            prop_assert_eq!(
+                ordered.get_text_offsets(offset),
+                shuffled.get_text_offsets(offset),
                 "source UTF-16 offset {}", offset,
             );
         }
