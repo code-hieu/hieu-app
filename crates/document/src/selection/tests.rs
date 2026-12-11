@@ -653,4 +653,59 @@ proptest! {
             }
         }
     }
+
+    #[test]
+    fn context_settings_preserve_selection_and_reversing_an_untrimmed_drag_preserves_context(
+        (plaintext, anchor, focus) in selection_input(),
+        selection_budget in 0usize..70,
+        context_budget in 0usize..70,
+        context_sentences in 0usize..5,
+    ) {
+        let document = TxtDocument::new(plaintext.as_str()).extract().unwrap().segment(None);
+        let document_chars = plaintext.chars().count();
+        for budget in [selection_budget, document_chars] {
+            let without_context = document.select(anchor, focus, budget, context_sentences, 0);
+            if let Some(selection) = &without_context {
+                prop_assert_eq!(selection.contextual.text, selection.actual.text);
+                prop_assert_eq!(selection.contextual.source, selection.actual.source);
+                prop_assert!(selection.before.is_empty() && selection.after.is_empty());
+            }
+            for (sentences, extra_chars) in [
+                (0, context_budget),
+                (context_sentences, context_budget),
+                (usize::MAX, document_chars),
+            ] {
+                let with_context = document.select(anchor, focus, budget, sentences, extra_chars);
+                let actual = |selection: &Selection<TxtDocument>| (selection.actual.source, selection.actual.text);
+                prop_assert_eq!(without_context.as_ref().map(actual), with_context.as_ref().map(actual));
+                prop_assert_eq!(
+                    without_context.as_ref().map(|selection| selection.text.as_str()),
+                    with_context.as_ref().map(|selection| selection.text.as_str()),
+                );
+            }
+        }
+
+        let select_untrimmed = |anchor, focus| {
+            document.select(anchor, focus, document_chars, context_sentences, context_budget)
+        };
+        let forward = select_untrimmed(anchor.min(focus), anchor.max(focus));
+        let backward = select_untrimmed(anchor.max(focus), anchor.min(focus));
+        prop_assert_eq!(forward.is_some(), backward.is_some());
+        if let (Some(forward), Some(backward)) = (forward, backward) {
+            prop_assert!(matches!(forward.direction, Forwards));
+            prop_assert_eq!(matches!(backward.direction, Backwards), anchor != focus);
+            for (forward_range, backward_range) in [
+                (&forward.requested, &backward.requested),
+                (&forward.actual, &backward.actual),
+                (&forward.contextual, &backward.contextual),
+            ] {
+                prop_assert_eq!(forward_range.text, backward_range.text);
+                prop_assert_eq!(forward_range.source, backward_range.source);
+            }
+            prop_assert_eq!(
+                (forward.before, forward.text, forward.after),
+                (backward.before, backward.text, backward.after),
+            );
+        }
+    }
 }
