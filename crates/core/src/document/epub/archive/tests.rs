@@ -1,5 +1,7 @@
+use std::fmt::Write as _;
 use std::io::{Cursor, Write};
 
+use proptest::prelude::*;
 use zip::{CompressionMethod, ZipWriter, write::SimpleFileOptions};
 
 use super::{Archive, EpubError};
@@ -160,5 +162,75 @@ fn accepts_legacy_doctypes_without_loading_or_expanding_dtd_entities() {
         } else {
             assert!(matches!(result, Err(EpubError::Structure { .. })));
         }
+    }
+}
+
+fn shuffled_archive_orders() -> impl Strategy<Value = (usize, usize, Vec<usize>, Vec<usize>)> {
+    (2usize..=8).prop_flat_map(|chapter_count| {
+        let indices = (0..chapter_count + 2).collect::<Vec<_>>();
+        (
+            Just(chapter_count),
+            1..chapter_count,
+            Just(indices.clone()).prop_shuffle(),
+            Just(indices).prop_shuffle(),
+        )
+    })
+}
+
+proptest! {
+    #[test]
+    fn chapter_visits_follow_the_spine_not_manifest_or_zip_order(
+        (chapter_count, skipped_at, manifest_order, zip_order) in shuffled_archive_orders(),
+    ) {
+        let mut items = Vec::new();
+        let mut resources = Vec::new();
+        let mut spine = String::new();
+        let mut expected = Vec::new();
+
+        for chapter in 0..chapter_count {
+            let id = format!("chapter-{chapter}");
+            items.push(format!(
+                r#"<item id="{id}" href="{id}.xhtml" media-type="application/xhtml+xml"/>"#,
+            ));
+            resources.push((
+                format!("OPS/package/{id}.xhtml"),
+                format!("<html><body>{id}</body></html>"),
+            ));
+            if chapter == skipped_at {
+                spine.push_str(r#"<itemref idref="cover"/>"#);
+            }
+            write!(spine, r#"<itemref idref="{id}"/>"#).unwrap();
+            expected.push((chapter + usize::from(chapter >= skipped_at), id));
+        }
+
+        items.push(r#"<item id="cover" href="cover.svg" media-type="image/svg+xml"/>"#.into());
+        resources.push(("OPS/package/cover.svg".into(), "<svg/>".into()));
+        items.push(
+            r#"<item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/>"#.into(),
+        );
+        resources.push((
+            "OPS/package/nav.xhtml".into(),
+            "<html><body>Contents</body></html>".into(),
+        ));
+
+        let manifest: String = manifest_order.iter().map(|&index| items[index].as_str()).collect();
+        let entries = zip_order
+            .iter()
+            .map(|&index| {
+                let (path, contents) = &resources[index];
+                (path.as_str(), contents.as_bytes())
+            })
+            .collect::<Vec<_>>();
+        let bytes = book(&manifest, &spine, &entries);
+        let (mut archive, _) = Archive::open(&bytes).unwrap();
+        let mut visits = Vec::new();
+        archive
+            .for_each_xhtml_body(|index, body| {
+                visits.push((index, body.text().unwrap().to_owned()));
+                Ok(())
+            })
+            .unwrap();
+
+        prop_assert_eq!(visits, expected);
     }
 }
