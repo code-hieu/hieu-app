@@ -1,6 +1,6 @@
 use std::{convert::Infallible, ops::RangeInclusive};
 
-use proptest::prelude::*;
+use proptest::{prelude::*, sample::Index};
 
 use super::{MapRunError, SourceMap};
 use crate::document::{Document, DocumentMetadata, ExtractedDocument, TextOffset, epub};
@@ -403,5 +403,59 @@ proptest! {
         }
 
         assert_same_lookups(&original, &split, text_end, source_end)?;
+    }
+
+    #[test]
+    fn rejected_insertions_preserve_lookups(
+        runs in generated_runs(1..=8),
+        selected in any::<Index>(),
+        overlap_point in any::<Index>(),
+    ) {
+        let (starts, text_end, source_end) = place_runs(&runs);
+        let original = map_in_order(&runs, &starts, 0..runs.len());
+        let index = selected.index(runs.len());
+        let text = runs[index].text.as_str();
+        let (text_start, source_start) = starts[index];
+        let text_length = text.len() as u64;
+        let source_length = text.encode_utf16().count() as u32;
+        let free_text = text_end + 1;
+        let free_source = source_end + 1;
+        let overlapping_text = text_start.0 + overlap_point.index(text.len()) as u64;
+        let overlapping_source = source_start + overlap_point.index(source_length as usize) as u32;
+        let overflowing_text = u64::MAX - (text_length - 1);
+        let overflowing_source = u32::MAX - (source_length - 1);
+
+        for (case, byte, source, input, error) in [
+            ("empty run", free_text, free_source, "", MapRunError::EmptyRun),
+            ("plaintext overlap", overlapping_text, free_source, text, MapRunError::OverlappingRun),
+            ("source overlap", free_text, overlapping_source, text, MapRunError::OverlappingRun),
+            ("plaintext overflow", overflowing_text, free_source, text, MapRunError::OffsetOverflow),
+            ("source overflow", free_text, overflowing_source, text, MapRunError::OffsetOverflow),
+        ] {
+            let mut map = map_in_order(&runs, &starts, 0..runs.len());
+            prop_assert_eq!(map.map_run(TextOffset(byte), source, input), Err(error), "{}", case);
+            assert_same_lookups(
+                &original,
+                &map,
+                free_text + text_length,
+                free_source + source_length,
+            )?;
+
+            for query in overflowing_text - 1..=u64::MAX {
+                let offset = TextOffset(query);
+                prop_assert_eq!(
+                    map.get_source_locations(offset),
+                    original.get_source_locations(offset),
+                    "{} at plaintext byte {}", case, query,
+                );
+            }
+            for offset in overflowing_source - 1..=u32::MAX {
+                prop_assert_eq!(
+                    map.get_text_offsets(offset),
+                    original.get_text_offsets(offset),
+                    "{} at source UTF-16 offset {}", case, offset,
+                );
+            }
+        }
     }
 }
