@@ -71,9 +71,26 @@ pub struct Selection<D: Document> {
     requested: SelectionRange<D>,
     actual: SelectionRange<D>,
     contextual: SelectionRange<D>,
-    pub(crate) text: String,
-    pub(crate) before: String,
-    pub(crate) after: String,
+    text: String,
+    before: String,
+    after: String,
+}
+
+impl<D: Document> Selection<D> {
+    /// The text to translate.
+    pub fn text(&self) -> &str {
+        &self.text
+    }
+
+    /// The plaintext immediately before the selection.
+    pub fn before(&self) -> &str {
+        &self.before
+    }
+
+    /// The plaintext immediately after the selection.
+    pub fn after(&self) -> &str {
+        &self.after
+    }
 }
 
 impl<D: Document> SegmentedDocument<D> {

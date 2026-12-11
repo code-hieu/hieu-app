@@ -1,6 +1,6 @@
+use document::{Document, LanguageTag, Selection, TextOffset, TxtDocument};
+use serde::{Deserialize, Serialize};
 use serde_json::json;
-
-use crate::{Document, TextOffset, selection::Selection, txt::TxtDocument};
 
 use super::TranslationRequest;
 
@@ -10,8 +10,8 @@ fn sample_selection() -> Selection<TxtDocument> {
     let start = plaintext.find("pretty").unwrap();
     document
         .select(
-            TextOffset(start as u64),
-            TextOffset((start + "pretty".len()) as u64),
+            TextOffset::new(start as u64),
+            TextOffset::new((start + "pretty".len()) as u64),
             6,
             0,
             100,
@@ -50,4 +50,42 @@ fn serializes_the_languages_selected_text_and_context_as_json() {
             "after": " short.",
         }),
     );
+}
+
+#[test]
+fn deserializes_language_tags_as_validated_plain_strings() {
+    let request: TranslationRequest = serde_json::from_value(json!({
+        "from_language": "FR-ca",
+        "to_language": "ja",
+        "text": "pretty",
+        "before": "It's ",
+        "after": " short.",
+    }))
+    .unwrap();
+    assert_eq!(request.from_language, "fr-CA".parse().unwrap());
+    assert_eq!(request.to_language, "ja".parse().unwrap());
+
+    assert!(
+        serde_json::from_value::<TranslationRequest>(json!({
+            "from_language": "not a tag",
+            "to_language": "ja",
+            "text": "pretty",
+            "before": "It's ",
+            "after": " short.",
+        }))
+        .is_err()
+    );
+}
+
+#[test]
+fn language_tags_serialize_as_plain_strings() {
+    #[derive(Deserialize, Serialize)]
+    struct Tag(#[serde(with = "crate::language_tag")] LanguageTag);
+
+    assert_eq!(
+        serde_json::to_value(Tag("fr-CA".parse().unwrap())).unwrap(),
+        json!("fr-CA"),
+    );
+    let tag: Tag = serde_json::from_value(json!("FR-ca")).unwrap();
+    assert_eq!(tag.0, "fr-CA".parse().unwrap());
 }

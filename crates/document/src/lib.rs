@@ -2,21 +2,28 @@
 
 use std::{range::Range, str::FromStr};
 
-use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use source_map::SourceMap;
 
 mod epub;
 mod segmentation;
 mod selection;
 mod source_map;
-mod translation;
 mod txt;
+
+pub use selection::Selection;
+pub use txt::TxtDocument;
 
 #[cfg(test)]
 mod tests;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub struct TextOffset(u64);
+
+impl TextOffset {
+    pub fn new(offset: u64) -> Self {
+        Self(offset)
+    }
+}
 
 type TextSpan = Range<TextOffset>;
 type SourceSpan<D> = Range<<D as Document>::SourceLocation>;
@@ -66,6 +73,12 @@ pub struct LanguageTag(String);
 #[error("invalid language tag")]
 pub struct InvalidLanguageTag;
 
+impl LanguageTag {
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
 impl FromStr for LanguageTag {
     type Err = InvalidLanguageTag;
 
@@ -74,19 +87,5 @@ impl FromStr for LanguageTag {
             .parse::<icu::locale::Locale>()
             .map_err(|_| InvalidLanguageTag)?;
         Ok(Self(locale.to_string()))
-    }
-}
-
-impl Serialize for LanguageTag {
-    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        serializer.serialize_str(&self.0)
-    }
-}
-
-impl<'de> Deserialize<'de> for LanguageTag {
-    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        String::deserialize(deserializer)?
-            .parse()
-            .map_err(serde::de::Error::custom)
     }
 }
