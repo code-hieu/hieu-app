@@ -105,7 +105,8 @@ impl<D: Document> SegmentedDocument<D> {
             SelectionDirection::Forwards => Range::from(anchor..focus),
             SelectionDirection::Backwards => Range::from(focus..anchor),
         };
-        let map = self.extracted_document().source_map();
+        let document = self.extracted_document();
+        let map = document.source_map();
         let requested = SelectionRange::from_source(source, map)?;
 
         let actual = SelectionRange::from_text(
@@ -122,9 +123,16 @@ impl<D: Document> SegmentedDocument<D> {
             map,
         )?;
 
-        let text = todo!(); // Plaintext inside `actual.text`.
-        let before = todo!(); // Plaintext from the start of `contextual.text` to the start of `actual.text`.
-        let after = todo!(); // Plaintext from the end of `actual.text` to the end of `contextual.text`.
+        let plaintext = &document.plaintext;
+        let start = actual.text.start.0 as usize;
+        let end = actual.text.end.0 as usize;
+        let text = plaintext.get(start..end)?.to_owned();
+        let before = plaintext
+            .get(contextual.text.start.0 as usize..start)?
+            .to_owned();
+        let after = plaintext
+            .get(end..contextual.text.end.0 as usize)?
+            .to_owned();
 
         Some(Selection {
             direction,
