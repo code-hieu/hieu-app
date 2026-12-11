@@ -23,7 +23,7 @@ fn separates_chapters_and_maps_their_original_spine_indices() {
     assert!(after == Some(location(2, 0, 0)));
 }
 
-fn unicode_fragment() -> impl Strategy<Value = &'static str> {
+pub(crate) fn unicode_fragment() -> impl Strategy<Value = &'static str> {
     proptest::sample::select(vec![
         "café",
         "e\u{0301}lan",
@@ -35,6 +35,29 @@ fn unicode_fragment() -> impl Strategy<Value = &'static str> {
     ])
 }
 
+pub(crate) fn book_with_inline_and_chapter_boundaries(
+    first: &str,
+    second: &str,
+    third: &str,
+    whitespace: &str,
+) -> Vec<u8> {
+    let first_chapter = format!(
+        r#"<html xmlns="{XHTML_NS}"><body><p><em>Read</em><span> </span><strong>this</strong>{whitespace}{first}.</p></body></html>"#,
+    );
+    let second_chapter = format!(
+        r#"<html xmlns="{XHTML_NS}"><body><p><em>{second}</em>{whitespace}{third}!</p></body></html>"#,
+    );
+    book(
+        r#"<item id="first" href="first.xhtml" media-type="application/xhtml+xml"/>
+           <item id="second" href="second.xhtml" media-type="application/xhtml+xml"/>"#,
+        r#"<itemref idref="first"/><itemref idref="second"/>"#,
+        &[
+            ("OPS/package/second.xhtml", second_chapter.as_bytes()),
+            ("OPS/package/first.xhtml", first_chapter.as_bytes()),
+        ],
+    )
+}
+
 proptest! {
     #[test]
     fn epub_and_txt_agree_on_segmentation_and_epub_endpoints_round_trip(
@@ -44,22 +67,7 @@ proptest! {
         whitespace in proptest::sample::select(vec!["  ", "\t ", "\n\t", " \r\n "]),
         language in proptest::sample::select(vec!["en", "fr-CA", "ja", "th", "zh-Hant", "ar"]),
     ) {
-        let first_chapter = format!(
-            r#"<html xmlns="{XHTML_NS}"><body><p><em>Read</em><span> </span><strong>this</strong>{whitespace}{first}.</p></body></html>"#,
-        );
-        let second_chapter = format!(
-            r#"<html xmlns="{XHTML_NS}"><body><p><em>{second}</em>{whitespace}{third}!</p></body></html>"#,
-        );
-        let zip = book(
-            r#"<item id="first" href="first.xhtml" media-type="application/xhtml+xml"/>
-               <item id="second" href="second.xhtml" media-type="application/xhtml+xml"/>"#,
-            r#"<itemref idref="first"/><itemref idref="second"/>"#,
-            &[
-                ("OPS/package/second.xhtml", second_chapter.as_bytes()),
-                ("OPS/package/first.xhtml", first_chapter.as_bytes()),
-            ],
-        );
-
+        let zip = book_with_inline_and_chapter_boundaries(first, second, third, whitespace);
         let epub = EpubDocument::new(zip).extract().unwrap();
         let expected = format!("Read this {first}.\n\n{second} {third}!");
         prop_assert_eq!(epub.plaintext.as_str(), expected.as_str());
