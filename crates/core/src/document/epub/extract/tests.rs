@@ -218,4 +218,46 @@ proptest! {
             }
         }
     }
+
+    #[test]
+    fn normalizes_whitespace_without_losing_surrounding_anchors(
+        left in visible_fragment(),
+        right in visible_fragment(),
+        whitespace in proptest::collection::vec(proptest::sample::select(vec![' ', '\t', '\n']), 2..=8),
+    ) {
+        let whitespace: String = whitespace.into_iter().collect();
+        let paragraph = format!("{left} {right}");
+        let preformatted = format!("{left}{whitespace}{right}");
+        let body = format!("<p>{preformatted}</p><pre>{preformatted}</pre>");
+        let (plaintext, map) = single_chapter(&body);
+        prop_assert_eq!(plaintext, format!("{paragraph}\n\n{preformatted}"));
+
+        let source_whitespace_start = left.encode_utf16().count();
+        let collapsed_start = TextOffset(left.len() as u64);
+        let collapsed_end = TextOffset(collapsed_start.0 + 1);
+        for offset in 1..whitespace.len() {
+            let loc = location(0, 0, source_whitespace_start + offset);
+            prop_assert_eq!(
+                map.get_text_offsets(loc),
+                (Some(collapsed_start), Some(collapsed_end)),
+                "collapsed whitespace offset {}", offset,
+            );
+        }
+
+        let (before, after) = map.get_source_locations(TextOffset(paragraph.len() as u64 + 1));
+        prop_assert!(before == Some(location(0, 0, preformatted.encode_utf16().count())));
+        prop_assert!(after == Some(location(0, 1, 0)));
+
+        let pre_whitespace_start = paragraph.len() + 2 + left.len();
+        for offset in 0..=whitespace.len() {
+            let byte = TextOffset((pre_whitespace_start + offset) as u64);
+            let loc = location(0, 1, source_whitespace_start + offset);
+            let (before, after) = map.get_source_locations(byte);
+            prop_assert!(
+                before.as_ref() == Some(&loc) && after.as_ref() == Some(&loc),
+                "preformatted whitespace offset {}", offset,
+            );
+            prop_assert_eq!(map.get_text_offsets(loc), (Some(byte), Some(byte)));
+        }
+    }
 }
