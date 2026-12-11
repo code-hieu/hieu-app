@@ -2,7 +2,58 @@
 
 use crate::{Document, SourceMap, TextOffset, txt::TxtDocument};
 
-use super::SelectionRange;
+use super::{
+    SelectionDirection::{Backwards, Forwards},
+    SelectionRange,
+};
+
+fn requested_text(
+    plaintext: &str,
+    request: std::ops::Range<usize>,
+    direction: super::SelectionDirection,
+    max_selection_chars: usize,
+) -> Option<&str> {
+    let document = TxtDocument::new(plaintext).extract().unwrap().segment(None);
+    let request = (TextOffset(request.start as u64)..TextOffset(request.end as u64)).into();
+    let actual = document.request_selection(&request, direction, max_selection_chars)?;
+    Some(&plaintext[actual.start.0 as usize..actual.end.0 as usize])
+}
+
+#[test]
+fn sentence_trimming_does_not_split_a_word() {
+    let text = "שלום.World is big. Another!";
+    let document = TxtDocument::new(text).extract().unwrap().segment(None);
+    assert!(document.word_boundaries()[0].end > document.sentence_boundaries()[0].end);
+
+    let request = 0..text.len();
+    let first_two_sentences = "שלום.World is big.";
+    assert_eq!(
+        requested_text(
+            text,
+            request.clone(),
+            Forwards,
+            first_two_sentences.chars().count(),
+        ),
+        Some(first_two_sentences)
+    );
+    let word_chars = "שלום.World".chars().count();
+    assert_eq!(requested_text(text, request, Forwards, word_chars), None);
+    assert_eq!(
+        requested_text(
+            text,
+            text.find("is").unwrap()..text.len(),
+            Forwards,
+            usize::MAX,
+        ),
+        Some(text)
+    );
+
+    let text = "Earlier! שלום.World is big.";
+    assert_eq!(
+        requested_text(text, 0..text.len(), Backwards, "World is big.".len()),
+        Some("is big")
+    );
+}
 
 #[test]
 #[ignore]
@@ -13,24 +64,26 @@ fn normalizes_drag_ranges_and_preserves_direction() {
 }
 
 #[test]
-#[ignore]
 fn expands_partial_words_at_both_ends() {
-    // Start and end inside different words in one sentence. Include both whole
-    // words and the text between them, without expanding to the whole sentence.
+    assert_eq!(
+        requested_text("One two three four.", 5..10, Forwards, 100),
+        Some("two three")
+    );
 }
 
 #[test]
-#[ignore]
 fn clicking_inside_a_word_selects_the_whole_word() {
-    // Use the same source location for anchor and focus, strictly inside a word.
-    // The actual selection should contain that whole word.
+    let text = "One two three.";
+    assert_eq!(requested_text(text, 5..5, Forwards, 100), Some("two"));
+    assert_eq!(requested_text(text, 4..4, Forwards, 100), None);
+    assert_eq!(requested_text(text, 7..7, Forwards, 100), None);
 }
 
 #[test]
-#[ignore]
 fn whitespace_and_punctuation_alone_are_not_selectable() {
-    // Try a click and a drag confined to whitespace or standalone punctuation.
-    // Neither should select a nearby word.
+    for request in [3..4, 4..5, 3..5, 3..3, 4..4] {
+        assert_eq!(requested_text("One, two.", request, Forwards, 100), None);
+    }
 }
 
 #[test]
@@ -44,64 +97,103 @@ fn empty_document_has_no_selection() {
 }
 
 #[test]
-#[ignore]
 fn ending_at_the_next_sentence_start_excludes_that_sentence() {
-    // End a drag exactly where the next sentence starts. The half-open request
-    // should not intersect that sentence or expand to include any of its words.
+    assert_eq!(
+        requested_text("One two. Three four.", 4.."One two. ".len(), Forwards, 100),
+        Some("two")
+    );
 }
 
 #[test]
-#[ignore]
 fn crossing_sentence_boundaries_selects_whole_sentences() {
-    // Begin inside the first sentence and end inside the third with enough
-    // budget. The actual selection should contain all three complete sentences.
+    let text = "One two! Three four! Five six!";
+    for direction in [Forwards, Backwards] {
+        assert_eq!(
+            requested_text(text, 1..text.len() - 2, direction, text.len()),
+            Some(text)
+        );
+    }
 }
 
 #[test]
-#[ignore]
 fn single_sentence_selection_trims_words_from_the_focus_edge() {
-    // Limit a single-sentence drag to fewer characters than the snapped range.
-    // A forward drag should keep the first whole words; a backward drag should
-    // keep the last whole words. Neither should cut a word in half.
+    let text = "one two three four";
+    assert_eq!(
+        requested_text(text, 0..text.len(), Forwards, 10),
+        Some("one two")
+    );
+    assert_eq!(
+        requested_text(text, 0..text.len(), Backwards, 10),
+        Some("three four")
+    );
 }
 
 #[test]
-#[ignore]
 fn multi_sentence_selection_trims_whole_sentences_from_the_focus_edge() {
-    // Give a forward and backward drag a budget that fits two of three
-    // sentences. Drop the final sentence going forward and the first going
-    // backward, without retaining a fragment of the dropped sentence.
+    let text = "Red sun! Hot sky! Big sea!";
+    assert_eq!(
+        requested_text(text, 1..text.len() - 2, Forwards, 17),
+        Some("Red sun! Hot sky!")
+    );
+    assert_eq!(
+        requested_text(text, 1..text.len() - 2, Backwards, 17),
+        Some("Hot sky! Big sea!")
+    );
 }
 
 #[test]
-#[ignore]
 fn trimming_the_last_sentence_keeps_the_first_word_touched() {
-    // Start partway through a long sentence and drag into another. Once only
-    // the anchor sentence remains and is still over budget, trim whole words
-    // within the original word-snapped overlap. Test both drag directions so
-    // words beyond the anchor cannot displace the first word touched.
+    let text = "Alpha beta gamma! Tiny words! Delta theta omega!";
+    let inside_beta = text.find("beta").unwrap() + 1;
+    let inside_theta = text.find("theta").unwrap() + 1;
+    assert_eq!(
+        requested_text(text, inside_beta..text.len(), Forwards, 10),
+        Some("beta gamma")
+    );
+    assert_eq!(
+        requested_text(text, 0..inside_theta, Backwards, 11),
+        Some("Delta theta")
+    );
 }
 
 #[test]
-#[ignore]
 fn zero_selection_budget_returns_no_selection() {
-    // Drag over selectable words with max_selection_chars set to zero. Context
-    // budget should not make the request selectable.
+    let document = TxtDocument::new("One two. Three four.")
+        .extract()
+        .unwrap()
+        .segment(None);
+    assert!(
+        document
+            .select(TextOffset(1), TextOffset(11), 0, 2, 100)
+            .is_none()
+    );
 }
 
 #[test]
-#[ignore]
 fn oversized_anchor_word_returns_no_selection() {
-    // Start on a word that exceeds max_selection_chars by itself and drag
-    // toward shorter words. Return None rather than cutting or skipping it.
+    let text = "Small words. Extraordinary. More words.";
+    let anchor = text.find("Extraordinary").unwrap() + 1;
+    assert_eq!(requested_text(text, anchor..text.len(), Forwards, 10), None);
+    assert_eq!(requested_text(text, 0..anchor, Backwards, 10), None);
 }
 
 #[test]
-#[ignore]
-fn character_budgets_count_unicode_scalars_whitespace_and_punctuation() {
-    // Use multibyte letters, a base letter plus a combining mark, spaces, and
-    // punctuation. Check exact-limit and one-character-short cases: count
-    // Unicode scalar values in the returned slices, not bytes or graphemes.
+fn selection_budget_counts_unicode_scalars_whitespace_and_punctuation() {
+    let text = "Café! E\u{0301}lan!";
+    for direction in [Forwards, Backwards] {
+        assert_eq!(
+            requested_text(text, 0..text.len(), direction, 12),
+            Some(text)
+        );
+    }
+    assert_eq!(
+        requested_text(text, 0..text.len(), Forwards, 11),
+        Some("Café!")
+    );
+    assert_eq!(
+        requested_text(text, 0..text.len(), Backwards, 5),
+        Some("E\u{0301}lan")
+    );
 }
 
 #[test]
@@ -190,7 +282,8 @@ fn context_trims_distant_sentences_before_trimming_enclosing_words() {
 #[ignore]
 fn before_and_after_share_one_context_budget_independent_of_selection() {
     // Choose context on both sides that would fit individually but not
-    // together. Their combined character count must fit
+    // together. Their combined count of Unicode scalar values, including
+    // punctuation and whitespace, must fit
     // max_additional_context_chars; unused selection budget must not enlarge it.
 }
 

@@ -136,14 +136,57 @@ impl<D: Document> SegmentedDocument<D> {
     /// Remove whole sentences while more than one remains. If the last sentence
     /// still exceeds the budget, trim whole words within its overlap with the
     /// original word-snapped request so the first word touched remains selected.
-    /// Return `None` if that word cannot fit or the budget is zero.
+    /// A sentence boundary inside a word cannot be used as a selection edge.
+    /// Return `None` when the budget is zero or no allowed span keeps the first
+    /// word within budget.
     fn request_selection(
         &self,
         request: &TextSpan,
         direction: SelectionDirection,
         max_selection_chars: usize,
     ) -> Option<TextSpan> {
-        todo!()
+        let all_words = self.word_boundaries();
+        let mut words = &all_words[overlapping_indices(all_words, request)];
+        let snapped = covering_span(words)?;
+        let plaintext = &self.extracted_document().plaintext;
+
+        let sentences = self.sentence_boundaries();
+        let touched = overlapping_indices(sentences, &snapped);
+        if touched.len() > 1 {
+            let anchor_word = match direction {
+                SelectionDirection::Forwards => words.first()?,
+                SelectionDirection::Backwards => words.last()?,
+            };
+            if let Some(whole) = fitting_sentences(
+                plaintext,
+                sentences,
+                touched.clone(),
+                all_words,
+                direction,
+                max_selection_chars,
+            ) && contains_span(&whole, anchor_word)
+            {
+                return Some(whole);
+            }
+
+            // The anchor sentence did not fit in full. Restart at the
+            // original anchor word, excluding words outside that sentence.
+            let anchor_sentence = match direction {
+                SelectionDirection::Forwards => &sentences[touched.start],
+                SelectionDirection::Backwards => &sentences[touched.end - 1],
+            };
+            if !contains_span(anchor_sentence, anchor_word) {
+                return None;
+            }
+            words = contained_spans(words, anchor_sentence);
+        }
+
+        covering_span(spans_within_budget(
+            plaintext,
+            words,
+            direction,
+            max_selection_chars,
+        ))
     }
 
     /// Expands a normalized selection to its enclosing sentences plus up to
@@ -166,4 +209,98 @@ impl<D: Document> SegmentedDocument<D> {
     ) -> TextSpan {
         todo!()
     }
+}
+
+fn fitting_sentences(
+    plaintext: &str,
+    sentences: &[TextSpan],
+    touched: std::ops::Range<usize>,
+    words: &[TextSpan],
+    direction: SelectionDirection,
+    max_chars: usize,
+) -> Option<TextSpan> {
+    let splits_word = |offset| {
+        let next = words.partition_point(|word| word.end <= offset);
+        words.get(next).is_some_and(|word| word.start < offset)
+    };
+
+    // Extend across any sentence edges that land inside a word. Those
+    // sentences have to be selected or dropped together.
+    let first = sentences[..=touched.start]
+        .iter()
+        .rposition(|sentence| !splits_word(sentence.start))?;
+    let last_touched = touched.end - 1;
+    let last = last_touched
+        + sentences[last_touched..]
+            .iter()
+            .position(|sentence| !splits_word(sentence.end))?;
+    let fitting = spans_within_budget(plaintext, &sentences[first..=last], direction, max_chars);
+    match direction {
+        SelectionDirection::Forwards => {
+            let end = fitting
+                .iter()
+                .rfind(|sentence| !splits_word(sentence.end))?
+                .end;
+            Some(Range::from(sentences[first].start..end))
+        }
+        SelectionDirection::Backwards => {
+            let start = fitting
+                .iter()
+                .find(|sentence| !splits_word(sentence.start))?
+                .start;
+            Some(Range::from(start..sentences[last].end))
+        }
+    }
+}
+
+fn overlapping_indices(spans: &[TextSpan], range: &TextSpan) -> std::ops::Range<usize> {
+    let first = spans.partition_point(|span| span.end <= range.start);
+    // Strict comparisons also handle clicks: only a span with the caret
+    // strictly inside it can intersect an empty request.
+    let count = spans[first..].partition_point(|span| span.start < range.end);
+    first..first + count
+}
+
+fn contains_span(outer: &TextSpan, inner: &TextSpan) -> bool {
+    outer.start <= inner.start && inner.end <= outer.end
+}
+
+fn covering_span(spans: &[TextSpan]) -> Option<TextSpan> {
+    Some(Range::from(spans.first()?.start..spans.last()?.end))
+}
+
+fn contained_spans<'a>(spans: &'a [TextSpan], range: &TextSpan) -> &'a [TextSpan] {
+    let first = spans.partition_point(|span| span.start < range.start);
+    let count = spans[first..].partition_point(|span| span.end <= range.end);
+    &spans[first..first + count]
+}
+
+fn spans_within_budget<'a>(
+    plaintext: &str,
+    spans: &'a [TextSpan],
+    direction: SelectionDirection,
+    max_chars: usize,
+) -> &'a [TextSpan] {
+    let (Some(mut window), Some(last_char_index)) =
+        (covering_span(spans), max_chars.checked_sub(1))
+    else {
+        return &[];
+    };
+    let text = &plaintext[window.start.0 as usize..window.end.0 as usize];
+
+    // Locate the UTF-8 boundary up to the budget from the fixed edge. This
+    // counts intervening spaces and punctuation without scanning discarded text.
+    match direction {
+        SelectionDirection::Forwards => {
+            if let Some((end, _)) = text.char_indices().nth(max_chars) {
+                window.end.0 = window.start.0 + end as u64;
+            }
+        }
+        SelectionDirection::Backwards => {
+            if let Some((start, _)) = text.char_indices().rev().nth(last_char_index) {
+                window.start.0 += start as u64;
+            }
+        }
+    }
+    contained_spans(spans, &window)
 }
