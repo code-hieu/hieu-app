@@ -177,4 +177,45 @@ proptest! {
             );
         }
     }
+
+    #[test]
+    fn skips_hidden_text_but_preserves_visible_node_coordinates(
+        left in visible_fragment(),
+        right in visible_fragment(),
+        hidden in proptest::collection::vec(visible_fragment(), 1..=4),
+    ) {
+        let (baseline, _) = single_chapter(&format!("<p>{left}</p><p>{right}</p>"));
+        let mut body = format!(r#"<p>{left}</p><div hidden="hidden">"#);
+        for fragment in &hidden {
+            write!(body, "<span>{fragment}</span><br/>").unwrap();
+        }
+        write!(body, "</div><p>{right}</p>").unwrap();
+
+        let (plaintext, map) = single_chapter(&body);
+        prop_assert_eq!(baseline.as_str(), format!("{left}\n\n{right}"));
+        prop_assert_eq!(plaintext, baseline);
+
+        let left_end = TextOffset(left.len() as u64);
+        let right_start = TextOffset(left_end.0 + 2);
+        let left_node_end = location(0, 0, left.encode_utf16().count());
+        let right_node_start = location(0, hidden.len() + 1, 0);
+        let (before, after) = map.get_source_locations(TextOffset(left_end.0 + 1));
+        prop_assert!(before == Some(left_node_end));
+        prop_assert!(after.as_ref() == Some(&right_node_start));
+        prop_assert_eq!(
+            map.get_text_offsets(right_node_start),
+            (Some(right_start), Some(right_start)),
+        );
+
+        for (index, fragment) in hidden.iter().enumerate() {
+            let node = index + 1;
+            for offset in 0..=fragment.encode_utf16().count() {
+                prop_assert_eq!(
+                    map.get_text_offsets(location(0, node, offset)),
+                    (Some(left_end), Some(right_start)),
+                    "hidden node {}, UTF-16 offset {}", node, offset,
+                );
+            }
+        }
+    }
 }
