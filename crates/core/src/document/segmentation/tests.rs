@@ -1,3 +1,5 @@
+use proptest::prelude::*;
+
 use crate::document::txt::TxtDocument;
 
 use super::{Document, LanguageIdentifier, LanguageTag, TextOffset, segment_spans, text_span};
@@ -83,4 +85,62 @@ fn language_tags_are_validated_and_normalized() {
     let tag: LanguageTag = "FR-ca".parse().unwrap();
     assert_eq!(tag, "fr-CA".parse().unwrap());
     assert!("not a tag".parse::<LanguageTag>().is_err());
+}
+
+fn unicode_text() -> impl Strategy<Value = String> {
+    let chunk = prop_oneof![
+        any::<char>().prop_map(|character| character.to_string()),
+        proptest::sample::select(vec![
+            "word",
+            "café",
+            "e\u{0301}",
+            "👩‍🔬",
+            "こんにちは世界",
+            "ภาษาไทย",
+            "你好",
+            "مرحبا",
+            "\r\n",
+            "\u{a0}",
+            " ",
+            "。",
+            "!",
+        ])
+        .prop_map(str::to_owned),
+    ];
+    proptest::collection::vec(chunk, 0..=20).prop_map(|chunks| chunks.concat())
+}
+
+fn language_hint() -> impl Strategy<Value = Option<LanguageTag>> {
+    proptest::option::of(
+        proptest::sample::select(vec!["en", "fr-CA", "ja", "th", "zh-Hant", "ar"])
+            .prop_map(|tag| tag.parse().unwrap()),
+    )
+}
+
+proptest! {
+    #[test]
+    fn spans_are_ordered_nonoverlapping_utf8_slices(
+        text in unicode_text(),
+        language in language_hint(),
+    ) {
+        let segmented = TxtDocument::new(text.as_str()).extract().unwrap().segment(language);
+
+        for (kind, spans) in [
+            ("word", segmented.word_boundaries()),
+            ("sentence", segmented.sentence_boundaries()),
+        ] {
+            let mut previous_end = 0;
+            for span in spans {
+                let start = span.start.0;
+                let end = span.end.0;
+                prop_assert!(start < end, "empty or reversed {} span {:?}", kind, span);
+                prop_assert!(start >= previous_end, "out-of-order or overlapping {} span {:?}", kind, span);
+                prop_assert!(
+                    end <= text.len() as u64 && text.get(start as usize..end as usize).is_some(),
+                    "invalid UTF-8 {} span {:?}", kind, span,
+                );
+                previous_end = end;
+            }
+        }
+    }
 }
