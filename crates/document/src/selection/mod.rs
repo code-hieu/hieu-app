@@ -1,6 +1,8 @@
 use std::range::Range;
 
-use crate::{Document, SourceMap, SourceSpan, TextSpan, segmentation::SegmentedDocument};
+use crate::{
+    Document, SourceMap, SourceSpan, TextOffset, TextSpan, segmentation::SegmentedDocument,
+};
 
 #[cfg(test)]
 mod tests;
@@ -220,16 +222,131 @@ impl<D: Document> SegmentedDocument<D> {
     ///
     /// Apply `max_additional_context_chars` to both sides together, trimming distant
     /// sentences first and then whole words in the enclosing context if needed.
-    /// The actual selection stays intact, and a zero budget adds no context.
-    /// Drag direction does not affect context.
+    /// Keep the nearest context first, alternating sides with the preceding side
+    /// first. The actual selection stays intact, and a zero budget adds no
+    /// context. Drag direction does not affect context.
     fn get_context(
         &self,
         selected: &TextSpan,
         context_sentences: usize,
         max_additional_context_chars: usize,
     ) -> TextSpan {
-        todo!()
+        let sentences = self.sentence_boundaries();
+        let touched = overlapping_indices(sentences, selected);
+        if max_additional_context_chars == 0 || touched.is_empty() {
+            return *selected;
+        }
+
+        let plaintext = &self.extracted_document().plaintext;
+        let words = self.word_boundaries();
+        let mut enclosing = Range::from(
+            sentences[touched.start].start.min(selected.start)
+                ..sentences[touched.end - 1].end.max(selected.end),
+        );
+        // If ICU puts a sentence edge inside a word, leave that fragment out
+        // unless the neighboring context can include the whole word.
+        if let Some(word) = word_split_at(words, enclosing.start) {
+            enclosing.start = word.end.min(selected.start);
+        }
+        if let Some(word) = word_split_at(words, enclosing.end) {
+            enclosing.end = word.start.max(selected.end);
+        }
+
+        let enclosing_budget = remaining_char_budget(
+            plaintext,
+            enclosing.start,
+            selected.start,
+            max_additional_context_chars,
+        )
+        .and_then(|budget| remaining_char_budget(plaintext, selected.end, enclosing.end, budget));
+
+        if let Some(budget) = enclosing_budget {
+            let first = touched.start.saturating_sub(context_sentences);
+            let last = touched
+                .end
+                .saturating_add(context_sentences)
+                .min(sentences.len());
+            let before = sentences[first..touched.start]
+                .iter()
+                .rev()
+                .map(|sentence| sentence.start)
+                .filter(|&start| word_split_at(words, start).is_none());
+            let after = sentences[touched.end..last]
+                .iter()
+                .map(|sentence| sentence.end)
+                .filter(|&end| word_split_at(words, end).is_none());
+            return expand_context(plaintext, enclosing, before, after, budget);
+        }
+
+        let before = contained_spans(words, &Range::from(enclosing.start..selected.start))
+            .iter()
+            .rev()
+            .map(|word| word.start)
+            .chain(std::iter::once(enclosing.start));
+        let after = contained_spans(words, &Range::from(selected.end..enclosing.end))
+            .iter()
+            .map(|word| word.end)
+            .chain(std::iter::once(enclosing.end));
+        expand_context(
+            plaintext,
+            *selected,
+            before,
+            after,
+            max_additional_context_chars,
+        )
     }
+}
+
+fn expand_context(
+    plaintext: &str,
+    mut context: TextSpan,
+    mut before: impl Iterator<Item = TextOffset>,
+    mut after: impl Iterator<Item = TextOffset>,
+    mut budget: usize,
+) -> TextSpan {
+    let mut can_expand_before = true;
+    let mut can_expand_after = true;
+    while budget > 0 && (can_expand_before || can_expand_after) {
+        can_expand_before = can_expand_before
+            && extend_context_edge(plaintext, &mut context.start, before.next(), &mut budget);
+        can_expand_after = can_expand_after
+            && extend_context_edge(plaintext, &mut context.end, after.next(), &mut budget);
+    }
+    context
+}
+
+fn extend_context_edge(
+    plaintext: &str,
+    edge: &mut TextOffset,
+    candidate: Option<TextOffset>,
+    budget: &mut usize,
+) -> bool {
+    let Some(candidate) = candidate else {
+        return false;
+    };
+    let Some(remaining) = remaining_char_budget(plaintext, *edge, candidate, *budget) else {
+        // Farther candidates on this side also include the text that didn't fit.
+        return false;
+    };
+    *edge = candidate;
+    *budget = remaining;
+    true
+}
+
+fn remaining_char_budget(
+    plaintext: &str,
+    a: TextOffset,
+    b: TextOffset,
+    budget: usize,
+) -> Option<usize> {
+    let text = &plaintext[a.min(b).0 as usize..a.max(b).0 as usize];
+    let (bytes, chars) = chars_within_budget(text, SelectionDirection::Forwards, budget);
+    (bytes == text.len()).then_some(budget - chars)
+}
+
+fn word_split_at(words: &[TextSpan], offset: TextOffset) -> Option<&TextSpan> {
+    let next = words.partition_point(|word| word.end <= offset);
+    words.get(next).filter(|word| word.start < offset)
 }
 
 fn fitting_sentences(
@@ -240,11 +357,7 @@ fn fitting_sentences(
     direction: SelectionDirection,
     max_chars: usize,
 ) -> Option<TextSpan> {
-    let splits_word = |offset| {
-        let next = words.partition_point(|word| word.end <= offset);
-        words.get(next).is_some_and(|word| word.start < offset)
-    };
-
+    let splits_word = |offset| word_split_at(words, offset).is_some();
     // Extend across any sentence edges that land inside a word. Those
     // sentences have to be selected or dropped together.
     let first = sentences[..=touched.start]
@@ -302,26 +415,28 @@ fn spans_within_budget<'a>(
     direction: SelectionDirection,
     max_chars: usize,
 ) -> &'a [TextSpan] {
-    let (Some(mut window), Some(last_char_index)) =
-        (covering_span(spans), max_chars.checked_sub(1))
-    else {
+    let Some(mut window) = covering_span(spans) else {
         return &[];
     };
     let text = &plaintext[window.start.0 as usize..window.end.0 as usize];
-
-    // Locate the UTF-8 boundary up to the budget from the fixed edge. This
-    // counts intervening spaces and punctuation without scanning discarded text.
+    let (bytes, _) = chars_within_budget(text, direction, max_chars);
     match direction {
-        SelectionDirection::Forwards => {
-            if let Some((end, _)) = text.char_indices().nth(max_chars) {
-                window.end.0 = window.start.0 + end as u64;
-            }
-        }
-        SelectionDirection::Backwards => {
-            if let Some((start, _)) = text.char_indices().rev().nth(last_char_index) {
-                window.start.0 += start as u64;
-            }
-        }
+        SelectionDirection::Forwards => window.end.0 = window.start.0 + bytes as u64,
+        SelectionDirection::Backwards => window.start.0 = window.end.0 - bytes as u64,
     }
     contained_spans(spans, &window)
+}
+
+/// Returns the bytes and Unicode scalar values that fit from the fixed edge.
+fn chars_within_budget(
+    text: &str,
+    direction: SelectionDirection,
+    max_chars: usize,
+) -> (usize, usize) {
+    let mut chars = text.chars();
+    let count = match direction {
+        SelectionDirection::Forwards => chars.by_ref().take(max_chars).count(),
+        SelectionDirection::Backwards => chars.by_ref().rev().take(max_chars).count(),
+    };
+    (text.len() - chars.as_str().len(), count)
 }

@@ -1,12 +1,11 @@
-//! Pending selection cases. Enable each test when its assertions are implemented.
-
 use crate::{
-    Document, SourceMap, TextOffset,
+    Document, DocumentMetadata, ExtractedDocument, SourceMap, TextOffset,
     epub::{EpubDocument, tests::location},
     txt::TxtDocument,
 };
 
 use super::{
+    Selection,
     SelectionDirection::{Backwards, Forwards},
     SelectionRange,
 };
@@ -21,6 +20,26 @@ fn requested_text(
     let request = (TextOffset(request.start as u64)..TextOffset(request.end as u64)).into();
     let actual = document.request_selection(&request, direction, max_selection_chars)?;
     Some(&plaintext[actual.start.0 as usize..actual.end.0 as usize])
+}
+
+fn select_text(
+    plaintext: &str,
+    requested: &str,
+    max_selection_chars: usize,
+    context_sentences: usize,
+    max_additional_context_chars: usize,
+) -> Selection<TxtDocument> {
+    let document = TxtDocument::new(plaintext).extract().unwrap().segment(None);
+    let start = plaintext.find(requested).unwrap();
+    document
+        .select(
+            TextOffset(start as u64),
+            TextOffset((start + requested.len()) as u64),
+            max_selection_chars,
+            context_sentences,
+            max_additional_context_chars,
+        )
+        .unwrap()
 }
 
 #[test]
@@ -60,11 +79,30 @@ fn sentence_trimming_does_not_split_a_word() {
 }
 
 #[test]
-#[ignore]
 fn normalizes_drag_ranges_and_preserves_direction() {
-    // Drag over the same passage in both directions without trimming. The
-    // requested, actual, and contextual ranges should match in document order,
-    // while the recorded directions should differ.
+    let document = TxtDocument::new("One café here. Another café.")
+        .extract()
+        .unwrap()
+        .segment(None);
+    let start = TextOffset(5);
+    let end = TextOffset(7);
+    let forward = document.select(start, end, 4, 1, 100).unwrap();
+    let backward = document.select(end, start, 4, 1, 100).unwrap();
+
+    assert!(matches!(forward.direction, Forwards));
+    assert!(matches!(backward.direction, Backwards));
+    for (forward, backward) in [
+        (&forward.requested, &backward.requested),
+        (&forward.actual, &backward.actual),
+        (&forward.contextual, &backward.contextual),
+    ] {
+        assert_eq!(forward.text, backward.text);
+        assert_eq!(forward.source, backward.source);
+        assert!(forward.text.start < forward.text.end);
+    }
+    assert_eq!(forward.before, backward.before);
+    assert_eq!(forward.text, backward.text);
+    assert_eq!(forward.after, backward.after);
 }
 
 #[test]
@@ -287,52 +325,124 @@ fn source_ranges_snap_inward_at_generated_text() {
 }
 
 #[test]
-#[ignore]
 fn zero_neighboring_sentences_still_allows_enclosing_sentence_context() {
-    // Select one word with context_sentences set to zero and a generous
-    // max_additional_context_chars. Include the rest of the enclosing sentence
-    // but none of its neighbors. If the full sentence is already selected,
-    // both before and after should be empty.
+    let plaintext = "This is a sentence. It's pretty short. And this is more text.";
+    let selection = select_text(plaintext, "pretty", 6, 0, 100);
+    assert_eq!(selection.before, "It's ");
+    assert_eq!(selection.after, " short.");
+
+    let document = TxtDocument::new(plaintext).extract().unwrap().segment(None);
+    let middle_sentence = &document.sentence_boundaries()[1];
+    assert_eq!(
+        document.get_context(middle_sentence, 0, 100),
+        *middle_sentence
+    );
 }
 
 #[test]
-#[ignore]
 fn neighboring_context_is_limited_on_each_side_and_at_document_edges() {
-    // Request one neighboring sentence on each side. In the middle of the
-    // document, include both neighbors if they fit. At the beginning and end,
-    // include only the available side without adding extra sentences elsewhere.
+    let plaintext = "First! Second! A middle choice. Fourth! Fifth!";
+    let middle = select_text(plaintext, "middle", 6, 1, 100);
+    assert_eq!(middle.before, "Second! A ");
+    assert_eq!(middle.after, " choice. Fourth!");
+
+    let first = select_text(plaintext, "First", 5, 1, 100);
+    assert!(first.before.is_empty());
+    assert_eq!(first.after, "! Second!");
+
+    let last = select_text(plaintext, "Fifth", 5, 1, 100);
+    assert_eq!(last.before, "Fourth! ");
+    assert_eq!(last.after, "!");
 }
 
 #[test]
-#[ignore]
 fn context_trims_distant_sentences_before_trimming_enclosing_words() {
-    // With a tight max_additional_context_chars, drop outer context sentences
-    // first. If the remainder of the enclosing sentence still exceeds the
-    // budget, remove whole context words from the outside without trimming
-    // the actual selection.
+    let plaintext = "Far! Old! Red green here blue teal. Next! Farther!";
+    let before = "Old! Red green ";
+    let after = " blue teal. Next!";
+    let neighbors = select_text(plaintext, "here", 4, 2, before.len() + after.len());
+    assert_eq!(neighbors.before, before);
+    assert_eq!(neighbors.after, after);
+
+    let enclosing = select_text(plaintext, "here", 4, 2, 21);
+    assert_eq!(enclosing.before, "Red green ");
+    assert_eq!(enclosing.after, " blue teal.");
+
+    let words = select_text(plaintext, "here", 4, 2, 11);
+    assert_eq!(words.before, "green ");
+    assert_eq!(words.text, "here");
+    assert_eq!(words.after, " blue");
 }
 
 #[test]
-#[ignore]
 fn before_and_after_share_one_context_budget_independent_of_selection() {
-    // Choose context on both sides that would fit individually but not
-    // together. Their combined count of Unicode scalar values, including
-    // punctuation and whitespace, must fit
-    // max_additional_context_chars; unused selection budget must not enlarge it.
+    let plaintext = "Café choisit e\u{0301}lan!";
+    let exact = select_text(plaintext, "choisit", 7, 0, 12);
+    assert_eq!(exact.before, "Café ");
+    assert_eq!(exact.after, " e\u{0301}lan!");
+
+    for selection_budget in [7, 100] {
+        let limited = select_text(plaintext, "choisit", selection_budget, 0, 11);
+        assert_eq!(limited.before, "Café ");
+        assert_eq!(limited.after, " e\u{0301}lan");
+    }
 }
 
 #[test]
-#[ignore]
 fn zero_context_budget_leaves_only_the_actual_selection() {
-    // Set max_additional_context_chars to zero even though enclosing text and
-    // neighboring sentences are available. Both context strings should be empty
-    // and the contextual range should equal the actual range.
+    let selection = select_text("One! A middle choice. Three!", "middle", 6, usize::MAX, 0);
+    assert!(selection.before.is_empty());
+    assert!(selection.after.is_empty());
+    assert_eq!(selection.contextual.text, selection.actual.text);
+    assert_eq!(selection.contextual.source, selection.actual.source);
 }
 
 #[test]
-#[ignore]
+fn contextual_sentence_edges_do_not_split_words() {
+    let plaintext = "שלום.World is big.";
+    let enclosing = select_text(plaintext, "big", 3, 0, 100);
+    assert_eq!(enclosing.before, " is ");
+    assert_eq!(enclosing.after, ".");
+
+    let neighboring = select_text(plaintext, "big", 3, 1, 100);
+    assert_eq!(neighboring.before, "שלום.World is ");
+    assert_eq!(neighboring.after, ".");
+}
+
+#[test]
 fn selection_and_context_strings_partition_the_contextual_range() {
-    // Check that before, text, and after match contiguous plaintext slices
-    // from their ranges and concatenate to the contextual text, including
-    // punctuation and any generated separators.
+    let plaintext = "Café!\n\nRead 𐐀é now.\n\nFin!";
+    let mut source_map = SourceMap::<EpubDocument>::empty();
+    for (node, part) in plaintext.split("\n\n").enumerate() {
+        let offset = TextOffset(plaintext.find(part).unwrap() as u64);
+        source_map
+            .map_run(offset, location(0, node, 0), part)
+            .unwrap();
+    }
+    let document = ExtractedDocument {
+        metadata: DocumentMetadata {
+            title: None,
+            author: None,
+            language: None,
+        },
+        plaintext: plaintext.to_owned(),
+        source_map,
+    }
+    .segment(None);
+
+    let caret = location(0, 1, 7);
+    let selection = document
+        .select(caret.clone(), caret, 2, usize::MAX, 100)
+        .unwrap();
+    assert_eq!(selection.before, "Café!\n\nRead ");
+    assert_eq!(selection.text, "𐐀é");
+    assert_eq!(selection.after, " now.\n\nFin!");
+    assert_eq!(
+        selection.contextual.text,
+        (TextOffset(0)..TextOffset(plaintext.len() as u64)).into()
+    );
+    assert!(selection.actual.source.start == location(0, 1, 5));
+    assert!(selection.actual.source.end == location(0, 1, 8));
+    assert!(selection.contextual.source.start == location(0, 0, 0));
+    assert!(selection.contextual.source.end == location(0, 2, 4));
 }
