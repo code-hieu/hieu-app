@@ -62,4 +62,36 @@ proptest! {
         let extracted = TxtDocument::new(text.as_str()).extract().unwrap();
         prop_assert_eq!(extracted.plaintext.as_bytes(), text.as_bytes());
     }
+
+    #[test]
+    fn source_map_brackets_utf8_boundaries_in_both_directions(text in plaintext()) {
+        let extracted = TxtDocument::new(text.as_str()).extract().unwrap();
+        let length = text.len();
+
+        for byte in 0..=length + 1 {
+            let expected = if text.is_empty() {
+                (None, None)
+            } else if byte > length {
+                (Some(TextOffset(length as u64)), None)
+            } else {
+                let before = (0..=byte).rev().find(|&position| text.is_char_boundary(position));
+                let after = (byte..=length).find(|&position| text.is_char_boundary(position));
+                (
+                    before.map(|position| TextOffset(position as u64)),
+                    after.map(|position| TextOffset(position as u64)),
+                )
+            };
+            let offset = TextOffset(byte as u64);
+            prop_assert_eq!(
+                extracted.source_map.get_source_locations(offset),
+                expected,
+                "plaintext byte {}", byte,
+            );
+            prop_assert_eq!(
+                extracted.source_map.get_text_offsets(offset),
+                expected,
+                "source byte {}", byte,
+            );
+        }
+    }
 }
