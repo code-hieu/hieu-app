@@ -3,7 +3,7 @@ use std::{convert::Infallible, ops::RangeInclusive};
 use proptest::{prelude::*, sample::Index};
 
 use super::{MapRunError, SourceMap};
-use crate::document::{Document, DocumentMetadata, ExtractedDocument, TextOffset, epub};
+use crate::{Document, DocumentMetadata, ExtractedDocument, TextOffset, epub};
 
 struct TestDocument;
 

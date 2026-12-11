@@ -1,15 +1,11 @@
 use proptest::prelude::*;
 
-use crate::document::{LanguageTag, txt::TxtDocument};
+use crate::{LanguageTag, txt::TxtDocument};
 
 use super::archive::tests::{book, spine_order_book};
 use super::{Document, EpubDocument, EpubLocation, TextNodeId, TextOffset, XHTML_NS};
 
-pub(in crate::document) fn location(
-    spine_index: usize,
-    node: usize,
-    utf16_offset: usize,
-) -> EpubLocation {
+pub(crate) fn location(spine_index: usize, node: usize, utf16_offset: usize) -> EpubLocation {
     EpubLocation {
         spine_index,
         text_node_id: TextNodeId(node),

@@ -1,3 +1,5 @@
+//! Document extraction, source mapping, and segmentation for Hieu.
+
 use std::{range::Range, str::FromStr};
 
 use source_map::SourceMap;

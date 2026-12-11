@@ -1,6 +1,6 @@
 use proptest::prelude::*;
 
-use crate::document::txt::TxtDocument;
+use crate::txt::TxtDocument;
 
 use super::{
     Document, LanguageIdentifier, LanguageTag, Segmenter, TextOffset, segment_spans, text_span,

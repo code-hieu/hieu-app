@@ -11,11 +11,7 @@ const CONTAINER: &str = r#"<container xmlns="urn:oasis:names:tc:opendocument:xml
 </container>"#;
 const SVG: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg"/>"#;
 
-pub(in crate::document::epub) fn book(
-    manifest: &str,
-    spine: &str,
-    entries: &[(&str, &[u8])],
-) -> Vec<u8> {
+pub(in crate::epub) fn book(manifest: &str, spine: &str, entries: &[(&str, &[u8])]) -> Vec<u8> {
     let mut zip = ZipWriter::new(Cursor::new(Vec::new()));
     let stored = SimpleFileOptions::default().compression_method(CompressionMethod::Stored);
     let deflated = SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
@@ -39,7 +35,7 @@ pub(in crate::document::epub) fn book(
     zip.finish().unwrap().into_inner()
 }
 
-pub(in crate::document::epub) fn spine_order_book() -> Vec<u8> {
+pub(in crate::epub) fn spine_order_book() -> Vec<u8> {
     book(
         r#"<item id="first" href="../text/part%20one.xhtml" media-type="application/xhtml+xml"/>
            <item id="cover" href="cover.svg" media-type="image/svg+xml"/>
