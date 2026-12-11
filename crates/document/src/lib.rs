@@ -17,7 +17,7 @@ mod tests;
 pub struct TextOffset(u64);
 
 type TextSpan = Range<TextOffset>;
-type SourceSpan<D: Document> = Range<D::SourceLocation>;
+type SourceSpan<D> = Range<<D as Document>::SourceLocation>;
 
 pub trait Document: Sized {
     type SourceLocation: Clone + Eq + Ord;
