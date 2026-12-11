@@ -117,6 +117,35 @@ fn language_hint() -> impl Strategy<Value = Option<LanguageTag>> {
     )
 }
 
+fn whitespace_padded_sentences() -> impl Strategy<Value = String> {
+    let whitespace = proptest::collection::vec(
+        proptest::sample::select(vec![
+            ' ', '\t', '\n', '\r', '\u{85}', '\u{a0}', '\u{2003}', '\u{2029}',
+        ]),
+        0..=4,
+    )
+    .prop_map(|characters| characters.into_iter().collect::<String>());
+    let sentence = (
+        unicode_text(),
+        proptest::sample::select(vec!['.', '!', '?', '。', '؟']),
+        whitespace.clone(),
+    );
+    (
+        whitespace.clone(),
+        proptest::collection::vec(sentence, 0..=4),
+        whitespace,
+    )
+        .prop_map(|(mut text, sentences, trailing)| {
+            for (body, punctuation, separator) in sentences {
+                text.push_str(&body);
+                text.push(punctuation);
+                text.push_str(&separator);
+            }
+            text.push_str(&trailing);
+            text
+        })
+}
+
 proptest! {
     #[test]
     fn spans_are_ordered_nonoverlapping_utf8_slices(
@@ -141,6 +170,29 @@ proptest! {
                 );
                 previous_end = end;
             }
+        }
+    }
+
+    #[test]
+    fn sentences_cover_non_whitespace_and_trim_their_edges(
+        text in whitespace_padded_sentences(),
+        language in language_hint(),
+    ) {
+        let segmented = TxtDocument::new(text.as_str()).extract().unwrap().segment(language);
+        let spans = segmented.sentence_boundaries();
+
+        for span in spans {
+            let sentence = &text[span.start.0 as usize..span.end.0 as usize];
+            prop_assert!(!sentence.is_empty(), "empty sentence at {:?}", span);
+            prop_assert!(!sentence.starts_with(char::is_whitespace), "leading whitespace at {:?}", span);
+            prop_assert!(!sentence.ends_with(char::is_whitespace), "trailing whitespace at {:?}", span);
+        }
+        for (start, character) in text.char_indices().filter(|&(_, ch)| !ch.is_whitespace()) {
+            let end = start + character.len_utf8();
+            prop_assert!(
+                spans.iter().any(|span| span.start.0 <= start as u64 && span.end.0 >= end as u64),
+                "no sentence covers {:?} at byte {}", character, start,
+            );
         }
     }
 }
