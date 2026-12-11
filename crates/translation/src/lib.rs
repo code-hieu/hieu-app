@@ -50,4 +50,13 @@ impl TranslationRequest {
             after: selection.after().to_owned(),
         }
     }
+
+    pub fn as_prompt(&self) -> String {
+        todo!()
+    }
+}
+
+#[derive(Serialize, Deserialize)]
+pub struct TranslationResponse {
+    pub translation: String
 }
