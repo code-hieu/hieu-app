@@ -119,4 +119,62 @@ proptest! {
             prop_assert_eq!(map.get_text_offsets(right), (Some(offset), Some(offset)));
         }
     }
+
+    #[test]
+    fn equivalent_entity_spellings_preserve_text_and_offsets(
+        characters in proptest::collection::vec(
+            proptest::sample::select(vec!['a', '&', '<', '>', '"', '\'', 'é', '字', '😀', '\u{0301}']),
+            0..=12,
+        ),
+    ) {
+        let expected: String = characters.into_iter().chain(['&', '😀']).collect();
+        let mut literal = String::new();
+        let mut numeric = String::new();
+        for (index, character) in expected.chars().enumerate() {
+            match character {
+                '&' => literal.push_str("&amp;"),
+                '<' => literal.push_str("&lt;"),
+                '>' => literal.push_str("&gt;"),
+                '"' => literal.push_str("&quot;"),
+                '\'' => literal.push_str("&apos;"),
+                _ => literal.push(character),
+            }
+            let code_point = u32::from(character);
+            if index % 2 == 0 {
+                write!(numeric, "&#{code_point};").unwrap();
+            } else {
+                write!(numeric, "&#x{code_point:X};").unwrap();
+            }
+        }
+
+        let (literal_text, literal_map) = single_chapter(&format!("<p>{literal}</p>"));
+        let (numeric_text, numeric_map) = single_chapter(&format!("<p>{numeric}</p>"));
+        prop_assert_eq!(literal_text.as_str(), expected.as_str());
+        prop_assert_eq!(numeric_text.as_str(), expected.as_str());
+
+        for byte in 0..=expected.len() + 1 {
+            let offset = TextOffset(byte as u64);
+            let anchors = numeric_map.get_source_locations(offset);
+            prop_assert!(
+                anchors == literal_map.get_source_locations(offset),
+                "plaintext byte {}", byte,
+            );
+            if expected.is_char_boundary(byte) {
+                let loc = location(0, 0, expected[..byte].encode_utf16().count());
+                prop_assert!(
+                    anchors.0.as_ref() == Some(&loc) && anchors.1.as_ref() == Some(&loc),
+                    "plaintext byte {}", byte,
+                );
+                prop_assert_eq!(numeric_map.get_text_offsets(loc), (Some(offset), Some(offset)));
+            }
+        }
+        for offset in 0..=expected.encode_utf16().count() + 1 {
+            let loc = location(0, 0, offset);
+            prop_assert_eq!(
+                numeric_map.get_text_offsets(loc.clone()),
+                literal_map.get_text_offsets(loc),
+                "source UTF-16 offset {}", offset,
+            );
+        }
+    }
 }
