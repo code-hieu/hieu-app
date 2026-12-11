@@ -1,3 +1,7 @@
+use std::fmt::Write as _;
+
+use proptest::prelude::*;
+
 use super::super::tests::location;
 use super::{EpubDocument, ExtractedText, SourceMap, TextOffset, XHTML_NS};
 
@@ -68,4 +72,51 @@ fn preserves_a_literal_space_at_an_inline_boundary() {
     let (before, after) = map.get_source_locations(TextOffset(2));
     assert!(before == Some(location(0, 0, 2)));
     assert!(after == Some(location(0, 1, 0)));
+}
+
+fn visible_fragment() -> impl Strategy<Value = String> {
+    let character = prop_oneof![
+        3 => proptest::char::range('a', 'z'),
+        2 => proptest::sample::select(vec!['é', '字', '😀', '\u{0301}']),
+    ];
+    proptest::collection::vec(character, 1..=8)
+        .prop_map(|characters| characters.into_iter().collect())
+}
+
+proptest! {
+    #[test]
+    fn inline_wrappers_preserve_text_and_map_joins(
+        fragments in proptest::collection::vec(
+            (visible_fragment(), proptest::sample::select(vec!["em", "span"])),
+            2..=5,
+        ),
+    ) {
+        let mut body = String::from("<p>");
+        let mut expected = String::new();
+        for (node, (fragment, tag)) in fragments.iter().enumerate() {
+            if node == 0 {
+                body.push_str(fragment);
+            } else {
+                write!(body, "<{tag}>{fragment}</{tag}>").unwrap();
+            }
+            expected.push_str(fragment);
+        }
+        body.push_str("</p>");
+
+        let (plaintext, map) = single_chapter(&body);
+        prop_assert_eq!(plaintext, expected);
+
+        let mut byte = 0;
+        for (node, (fragment, _)) in fragments.iter().take(fragments.len() - 1).enumerate() {
+            byte += fragment.len();
+            let offset = TextOffset(byte as u64);
+            let left = location(0, node, fragment.encode_utf16().count());
+            let right = location(0, node + 1, 0);
+            let (before, after) = map.get_source_locations(offset);
+            prop_assert!(before.as_ref() == Some(&left), "preceding node at join {}", node);
+            prop_assert!(after.as_ref() == Some(&right), "following node at join {}", node);
+            prop_assert_eq!(map.get_text_offsets(left), (Some(offset), Some(offset)));
+            prop_assert_eq!(map.get_text_offsets(right), (Some(offset), Some(offset)));
+        }
+    }
 }
