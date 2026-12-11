@@ -1,6 +1,6 @@
 use std::range::Range;
 
-use crate::{Document, SourceSpan, TextSpan, segmentation::SegmentedDocument};
+use crate::{Document, SourceMap, SourceSpan, TextSpan, segmentation::SegmentedDocument};
 
 #[cfg(test)]
 mod tests;
@@ -14,6 +14,37 @@ pub enum SelectionDirection {
 pub struct SelectionRange<D: Document> {
     source: SourceSpan<D>,
     text: TextSpan,
+}
+
+impl<D: Document> SelectionRange<D> {
+    fn from_source(source: SourceSpan<D>, map: &SourceMap<D>) -> Option<Self> {
+        let is_caret = source.start == source.end;
+        let (before_start, after_start) = map.get_text_offsets(source.start.clone());
+        let start = after_start?;
+        let end = if is_caret {
+            before_start?
+        } else {
+            map.get_text_offsets(source.end.clone()).0?
+        };
+
+        // Snap inwards. A drag that covers no mapped text is not a click.
+        if start > end || (start == end && !is_caret) {
+            return None;
+        }
+        if is_caret {
+            // The two lookups can also agree across skipped markup. Only keep
+            // the caret if it is one of the actual source anchors.
+            let (before, after) = map.get_source_locations(start);
+            if before.as_ref() != Some(&source.start) && after.as_ref() != Some(&source.start) {
+                return None;
+            }
+        }
+
+        Some(Self {
+            source,
+            text: Range::from(start..end),
+        })
+    }
 }
 
 pub struct Selection<D: Document> {
@@ -53,16 +84,12 @@ impl<D: Document> SegmentedDocument<D> {
             SelectionDirection::Backwards
         };
 
-        let requested = SelectionRange {
-            source: match direction {
-                SelectionDirection::Forwards => Range::from(anchor..focus),
-                SelectionDirection::Backwards => Range::from(focus..anchor),
-            },
-            // Snap the lower source endpoint forward and the upper one backward
-            // when mapping to plaintext. A drag wholly within an unmapped gap
-            // yields no selection.
-            text: todo!(),
+        let source = match direction {
+            SelectionDirection::Forwards => Range::from(anchor..focus),
+            SelectionDirection::Backwards => Range::from(focus..anchor),
         };
+        let requested =
+            SelectionRange::from_source(source, self.extracted_document().source_map())?;
 
         let actual = {
             let text = self.request_selection(&requested.text, direction, max_selection_chars)?;

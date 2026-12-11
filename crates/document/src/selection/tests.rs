@@ -1,5 +1,9 @@
 //! Pending selection cases. Enable each test when its assertions are implemented.
 
+use crate::{Document, SourceMap, TextOffset, txt::TxtDocument};
+
+use super::SelectionRange;
+
 #[test]
 #[ignore]
 fn normalizes_drag_ranges_and_preserves_direction() {
@@ -30,10 +34,13 @@ fn whitespace_and_punctuation_alone_are_not_selectable() {
 }
 
 #[test]
-#[ignore]
 fn empty_document_has_no_selection() {
-    // Request a selection in an empty document. Return None even with nonzero
-    // selection and context budgets.
+    let document = TxtDocument::new("").extract().unwrap().segment(None);
+    assert!(
+        document
+            .select(TextOffset(0), TextOffset(0), 20, 1, 20)
+            .is_none()
+    );
 }
 
 #[test]
@@ -98,18 +105,51 @@ fn character_budgets_count_unicode_scalars_whitespace_and_punctuation() {
 }
 
 #[test]
-#[ignore]
 fn drag_endpoints_in_unmapped_source_gaps_snap_inward() {
-    // Drag from an unmapped region before visible text to an unmapped region
-    // after it. Map the lower endpoint forward and the upper endpoint backward
-    // before expanding the requested plaintext range.
+    let mut map = SourceMap::<TxtDocument>::empty();
+    map.map_run(TextOffset(0), TextOffset(10), "first").unwrap();
+    map.map_run(TextOffset(8), TextOffset(25), "second")
+        .unwrap();
+    map.map_run(TextOffset(20), TextOffset(40), "third")
+        .unwrap();
+
+    let source = (TextOffset(20)..TextOffset(36)).into();
+    let requested = SelectionRange::from_source(source, &map).unwrap();
+
+    assert_eq!(requested.source, source);
+    assert_eq!(requested.text, (TextOffset(8)..TextOffset(14)).into());
 }
 
 #[test]
-#[ignore]
 fn drag_wholly_inside_an_unmapped_gap_returns_no_selection() {
-    // Put both drag endpoints within the same unmapped source region between
-    // visible words. The request should not pick either neighboring word.
+    for second_start in [5, 8] {
+        let mut map = SourceMap::<TxtDocument>::empty();
+        map.map_run(TextOffset(0), TextOffset(0), "first").unwrap();
+        map.map_run(TextOffset(second_start), TextOffset(10), "second")
+            .unwrap();
+
+        let drag = (TextOffset(6)..TextOffset(9)).into();
+        let click = (TextOffset(6)..TextOffset(6)).into();
+        assert!(SelectionRange::from_source(drag, &map).is_none());
+        assert!(SelectionRange::from_source(click, &map).is_none());
+    }
+}
+
+#[test]
+fn mapped_caret_retains_an_empty_plaintext_range() {
+    let mut map = SourceMap::<TxtDocument>::empty();
+    map.map_run(TextOffset(0), TextOffset(0), "first").unwrap();
+    map.map_run(TextOffset(5), TextOffset(10), "second")
+        .unwrap();
+
+    for source_offset in [TextOffset(5), TextOffset(10)] {
+        let source = (source_offset..source_offset).into();
+        let requested = SelectionRange::from_source(source, &map).unwrap();
+        assert_eq!(requested.text, (TextOffset(5)..TextOffset(5)).into());
+    }
+
+    let drag_across_gap = (TextOffset(5)..TextOffset(10)).into();
+    assert!(SelectionRange::from_source(drag_across_gap, &map).is_none());
 }
 
 #[test]
