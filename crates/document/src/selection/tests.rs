@@ -1,6 +1,10 @@
 //! Pending selection cases. Enable each test when its assertions are implemented.
 
-use crate::{Document, SourceMap, TextOffset, txt::TxtDocument};
+use crate::{
+    Document, SourceMap, TextOffset,
+    epub::{EpubDocument, tests::location},
+    txt::TxtDocument,
+};
 
 use super::{
     SelectionDirection::{Backwards, Forwards},
@@ -245,11 +249,41 @@ fn mapped_caret_retains_an_empty_plaintext_range() {
 }
 
 #[test]
-#[ignore]
 fn source_ranges_use_the_inward_anchors_at_shared_boundaries() {
-    // Map actual and contextual ranges whose endpoints have two source
-    // positions at inline joins. Use the following node for each range start
-    // and the preceding node for each range end.
+    let start = TextOffset(4);
+    let end = TextOffset("one 𐐀é".len() as u64);
+    let mut map = SourceMap::<EpubDocument>::empty();
+    map.map_run(TextOffset(0), location(0, 0, 0), "one ")
+        .unwrap();
+    map.map_run(start, location(0, 1, 0), "𐐀é").unwrap();
+    map.map_run(end, location(0, 2, 0), " two").unwrap();
+
+    let text = (start..end).into();
+    let range = SelectionRange::from_text(text, &map).unwrap();
+    assert!(range.source.start == location(0, 1, 0));
+    assert!(range.source.end == location(0, 1, 3));
+    let round_trip = SelectionRange::from_source(range.source, &map).unwrap();
+    assert_eq!(round_trip.text, text);
+}
+
+#[test]
+fn source_ranges_snap_inward_at_generated_text() {
+    let mut map = SourceMap::<EpubDocument>::empty();
+    map.map_run(TextOffset(0), location(0, 0, 0), "one")
+        .unwrap();
+    map.map_run(TextOffset(6), location(0, 1, 0), "two")
+        .unwrap();
+
+    let ending_in_gap = (TextOffset(0)..TextOffset(5)).into();
+    let range = SelectionRange::from_text(ending_in_gap, &map).unwrap();
+    assert!(range.source.end == location(0, 0, 3));
+
+    let starting_in_gap = (TextOffset(4)..TextOffset(9)).into();
+    let range = SelectionRange::from_text(starting_in_gap, &map).unwrap();
+    assert!(range.source.start == location(0, 1, 0));
+
+    let inside_gap = (TextOffset(4)..TextOffset(5)).into();
+    assert!(SelectionRange::from_text(inside_gap, &map).is_none());
 }
 
 #[test]

@@ -45,6 +45,23 @@ impl<D: Document> SelectionRange<D> {
             text: Range::from(start..end),
         })
     }
+
+    /// Maps a nonempty, normalized plaintext span to a source range.
+    fn from_text(text: TextSpan, map: &SourceMap<D>) -> Option<Self> {
+        // At a shared boundary, start in the following run and end in the
+        // preceding run. This also snaps endpoints inside generated text inward.
+        let (_, start) = map.get_source_locations(text.start);
+        let (end, _) = map.get_source_locations(text.end);
+        let (start, end) = (start?, end?);
+        if start >= end {
+            return None;
+        }
+
+        Some(Self {
+            source: Range::from(start..end),
+            text,
+        })
+    }
 }
 
 pub struct Selection<D: Document> {
@@ -88,15 +105,12 @@ impl<D: Document> SegmentedDocument<D> {
             SelectionDirection::Forwards => Range::from(anchor..focus),
             SelectionDirection::Backwards => Range::from(focus..anchor),
         };
-        let requested =
-            SelectionRange::from_source(source, self.extracted_document().source_map())?;
+        let map = self.extracted_document().source_map();
+        let requested = SelectionRange::from_source(source, map)?;
 
         let actual = {
             let text = self.request_selection(&requested.text, direction, max_selection_chars)?;
-            // Map the normalized text range back to source: use the following
-            // anchor for the start and the preceding anchor for the end.
-            let source = todo!();
-            SelectionRange { text, source }
+            SelectionRange::from_text(text, map)?
         };
 
         let contextual = {
@@ -105,8 +119,7 @@ impl<D: Document> SegmentedDocument<D> {
                 context_sentences,
                 max_additional_context_chars,
             );
-            let source = todo!(); // Use the same source endpoint bias as for `actual`.
-            SelectionRange { text, source }
+            SelectionRange::from_text(text, map)?
         };
 
         let text = todo!(); // Plaintext inside `actual.text`.
