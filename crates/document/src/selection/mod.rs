@@ -73,7 +73,11 @@ impl<D: Document> SegmentedDocument<D> {
         };
 
         let contextual = {
-            let text = self.get_context(&actual.text, context_sentences, max_additional_context_chars);
+            let text = self.get_context(
+                &actual.text,
+                context_sentences,
+                max_additional_context_chars,
+            );
             let source = todo!(); // Use the same source endpoint bias as for `actual`.
             SelectionRange { text, source }
         };
