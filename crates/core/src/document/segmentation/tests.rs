@@ -2,7 +2,9 @@ use proptest::prelude::*;
 
 use crate::document::txt::TxtDocument;
 
-use super::{Document, LanguageIdentifier, LanguageTag, TextOffset, segment_spans, text_span};
+use super::{
+    Document, LanguageIdentifier, LanguageTag, Segmenter, TextOffset, segment_spans, text_span,
+};
 
 #[test]
 fn segments_plaintext_into_utf8_word_and_sentence_spans() {
@@ -110,11 +112,13 @@ fn unicode_text() -> impl Strategy<Value = String> {
     proptest::collection::vec(chunk, 0..=20).prop_map(|chunks| chunks.concat())
 }
 
+fn language_tag() -> impl Strategy<Value = LanguageTag> {
+    proptest::sample::select(vec!["en", "fr-CA", "ja", "th", "zh-Hant", "ar"])
+        .prop_map(|tag| tag.parse().unwrap())
+}
+
 fn language_hint() -> impl Strategy<Value = Option<LanguageTag>> {
-    proptest::option::of(
-        proptest::sample::select(vec!["en", "fr-CA", "ja", "th", "zh-Hant", "ar"])
-            .prop_map(|tag| tag.parse().unwrap()),
-    )
+    proptest::option::of(language_tag())
 }
 
 fn whitespace_padded_sentences() -> impl Strategy<Value = String> {
@@ -194,5 +198,31 @@ proptest! {
                 "no sentence covers {:?} at byte {}", character, start,
             );
         }
+    }
+
+    #[test]
+    fn segmentation_uses_the_caller_language_instead_of_metadata(
+        text in unicode_text(),
+        language in language_hint(),
+        metadata_language in language_tag(),
+    ) {
+        let document = TxtDocument::new(text.as_str());
+        let original = document.extract().unwrap().segment(language.clone());
+        let mut with_metadata = document.extract().unwrap();
+        with_metadata.metadata.language = Some(metadata_language);
+        let with_metadata = with_metadata.segment(language);
+
+        prop_assert_eq!(original.word_boundaries(), with_metadata.word_boundaries());
+        prop_assert_eq!(original.sentence_boundaries(), with_metadata.sentence_boundaries());
+
+        let default = |text: &str, locale: &LanguageIdentifier| {
+            assert_eq!(locale, &LanguageIdentifier::UNKNOWN);
+            vec![text_span(0, text.len())]
+        };
+        let overrides: &[(&str, Segmenter)] = &[("und", |_, _| Vec::new())];
+        prop_assert_eq!(
+            segment_spans(&text, None, overrides, default),
+            vec![text_span(0, text.len())],
+        );
     }
 }
