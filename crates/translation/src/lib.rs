@@ -58,5 +58,5 @@ impl TranslationRequest {
 
 #[derive(Serialize, Deserialize)]
 pub struct TranslationResponse {
-    pub translation: String
+    pub translation: String,
 }
