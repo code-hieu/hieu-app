@@ -1,3 +1,5 @@
+//! Turns source gestures into word or sentence selections with nearby context.
+
 use std::range::Range;
 
 use crate::{
@@ -7,18 +9,24 @@ use crate::{
 #[cfg(test)]
 mod tests;
 
+/// Direction from the gesture's anchor to its focus, independent of range order.
 #[derive(Clone, Copy)]
 pub enum SelectionDirection {
+    /// The focus is at or after the anchor, including a caret.
     Forwards,
+    /// The focus is before the anchor.
     Backwards,
 }
 
+/// A normalized selection range in source coordinates and plaintext byte offsets.
 pub struct SelectionRange<D: Document> {
     source: SourceSpan<D>,
     text: TextSpan,
 }
 
 impl<D: Document> SelectionRange<D> {
+    /// Keeps the original source range and snaps its plaintext edges inward.
+    /// A drag must cover mapped text; a caret must be at a mapped source anchor.
     fn from_source(source: SourceSpan<D>, map: &SourceMap<D>) -> Option<Self> {
         let is_caret = source.start == source.end;
         let (before_start, after_start) = map.get_text_offsets(source.start.clone());
@@ -48,7 +56,8 @@ impl<D: Document> SelectionRange<D> {
         })
     }
 
-    /// Maps a nonempty, normalized plaintext span to a source range.
+    /// Keeps the normalized plaintext span and snaps its source edges inward.
+    /// Requires distinct, ordered source endpoints.
     fn from_text(text: TextSpan, map: &SourceMap<D>) -> Option<Self> {
         // At a shared boundary, start in the following run and end in the
         // preceding run. This also snaps endpoints inside generated text inward.
@@ -66,6 +75,8 @@ impl<D: Document> SelectionRange<D> {
     }
 }
 
+/// A translation selection with the user's request, the adjusted selection,
+/// and the adjusted selection plus context.
 pub struct Selection<D: Document> {
     direction: SelectionDirection,
     requested: SelectionRange<D>,
@@ -314,6 +325,8 @@ impl<D: Document> SegmentedDocument<D> {
     }
 }
 
+/// Expands toward nearest-first candidates on each side, trying the preceding
+/// side first in each round. Both sides draw from the same character budget.
 fn expand_context(
     plaintext: &str,
     mut context: TextSpan,
@@ -332,6 +345,8 @@ fn expand_context(
     context
 }
 
+/// Moves one edge and charges its added text to the budget. Returns `false`
+/// if that side has no candidate or the next candidate does not fit.
 fn extend_context_edge(
     plaintext: &str,
     edge: &mut TextOffset,
@@ -350,6 +365,8 @@ fn extend_context_edge(
     true
 }
 
+/// Subtracts the Unicode scalar count between two UTF-8 boundaries in either
+/// order. Returns `None` if the text exceeds the budget.
 fn remaining_char_budget(
     plaintext: &str,
     a: TextOffset,
@@ -361,11 +378,16 @@ fn remaining_char_budget(
     (bytes == text.len()).then_some(budget - chars)
 }
 
+/// Finds the word whose interior contains the offset. An endpoint does not
+/// split a word.
 fn word_split_at(words: &[TextSpan], offset: TextOffset) -> Option<&TextSpan> {
     let next = words.partition_point(|word| word.end <= offset);
     words.get(next).filter(|word| word.start < offset)
 }
 
+/// Expands a nonempty range of touched sentences past edges that split words,
+/// then trims whole sentences from the focus side to fit the budget.
+/// Returns `None` if no span fits without splitting a word.
 fn fitting_sentences(
     plaintext: &str,
     sentences: &[TextSpan],
@@ -404,6 +426,8 @@ fn fitting_sentences(
     }
 }
 
+/// Finds intersecting spans in a sorted, non-overlapping list. A caret counts
+/// only if it falls strictly inside a span.
 fn overlapping_indices(spans: &[TextSpan], range: &TextSpan) -> std::ops::Range<usize> {
     let first = spans.partition_point(|span| span.end <= range.start);
     // Strict comparisons also handle clicks: only a span with the caret
@@ -412,20 +436,26 @@ fn overlapping_indices(spans: &[TextSpan], range: &TextSpan) -> std::ops::Range<
     first..first + count
 }
 
+/// Checks full containment, allowing either endpoint to coincide.
 fn contains_span(outer: &TextSpan, inner: &TextSpan) -> bool {
     outer.start <= inner.start && inner.end <= outer.end
 }
 
+/// Covers the ordered spans and the gaps between them, or returns `None`
+/// for an empty slice.
 fn covering_span(spans: &[TextSpan]) -> Option<TextSpan> {
     Some(Range::from(spans.first()?.start..spans.last()?.end))
 }
 
+/// Borrows the spans wholly inside the range from a sorted, non-overlapping list.
 fn contained_spans<'a>(spans: &'a [TextSpan], range: &TextSpan) -> &'a [TextSpan] {
     let first = spans.partition_point(|span| span.start < range.start);
     let count = spans[first..].partition_point(|span| span.end <= range.end);
     &spans[first..first + count]
 }
 
+/// Keeps whole spans that fit from the anchor side, counting Unicode scalars
+/// in both the spans and the gaps.
 fn spans_within_budget<'a>(
     plaintext: &str,
     spans: &'a [TextSpan],
@@ -444,7 +474,8 @@ fn spans_within_budget<'a>(
     contained_spans(spans, &window)
 }
 
-/// Returns the bytes and Unicode scalar values that fit from the fixed edge.
+/// Returns the byte length and Unicode scalar count of the prefix (forwards)
+/// or suffix (backwards) that fits.
 fn chars_within_budget(
     text: &str,
     direction: SelectionDirection,
