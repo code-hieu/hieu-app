@@ -5,6 +5,7 @@ use proptest::prelude::*;
 use super::super::tests::location;
 use super::{EpubDocument, ExtractedText, SourceMap, TextOffset, XHTML_NS};
 
+/// Wraps an XHTML fragment in a body and extracts it at spine index zero.
 fn single_chapter(body: &str) -> (String, SourceMap<EpubDocument>) {
     let xhtml = format!(r#"<body xmlns="{XHTML_NS}">{body}</body>"#);
     let document = roxmltree::Document::parse(&xhtml).unwrap();
@@ -74,6 +75,8 @@ fn preserves_a_literal_space_at_an_inline_boundary() {
     assert!(after == Some(location(0, 1, 0)));
 }
 
+/// Generates nonempty text safe to insert into XHTML without escaping, including
+/// multibyte characters, supplementary characters, and combining marks.
 fn visible_fragment() -> impl Strategy<Value = String> {
     let character = prop_oneof![
         3 => proptest::char::range('a', 'z'),
@@ -84,6 +87,8 @@ fn visible_fragment() -> impl Strategy<Value = String> {
 }
 
 proptest! {
+    /// Wrapping fragments in inline elements leaves their concatenated text
+    /// unchanged. Each join maps both adjacent node endpoints to the same byte.
     #[test]
     fn inline_wrappers_preserve_text_and_map_joins(
         fragments in proptest::collection::vec(
@@ -120,6 +125,8 @@ proptest! {
         }
     }
 
+    /// Literal text, named escapes, and numeric references yield the same
+    /// decoded text and mappings between UTF-8 bytes and UTF-16 source offsets.
     #[test]
     fn equivalent_entity_spellings_preserve_text_and_offsets(
         characters in proptest::collection::vec(
@@ -178,6 +185,8 @@ proptest! {
         }
     }
 
+    /// Hidden text and breaks leave plaintext unchanged. Hidden nodes still
+    /// count toward the next visible node's ID, and their offsets map to the gap.
     #[test]
     fn skips_hidden_text_but_preserves_visible_node_coordinates(
         left in visible_fragment(),
@@ -219,6 +228,8 @@ proptest! {
         }
     }
 
+    /// A whitespace run becomes one unmapped space in a paragraph and maps
+    /// exactly in `<pre>`. The two source nodes bracket the generated break.
     #[test]
     fn normalizes_whitespace_without_losing_surrounding_anchors(
         left in visible_fragment(),
