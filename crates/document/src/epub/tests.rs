@@ -5,6 +5,8 @@ use crate::{LanguageTag, txt::TxtDocument};
 use super::archive::tests::{book, spine_order_book};
 use super::{Document, EpubDocument, EpubLocation, TextNodeId, TextOffset, XHTML_NS};
 
+/// Builds an expected source location from zero-based spine and text-node
+/// indices and a UTF-16 offset within the node.
 pub(crate) fn location(spine_index: usize, node: usize, utf16_offset: usize) -> EpubLocation {
     EpubLocation {
         spine_index,
@@ -23,6 +25,8 @@ fn separates_chapters_and_maps_their_original_spine_indices() {
     assert!(after == Some(location(2, 0, 0)));
 }
 
+/// Samples XHTML-safe text across scripts, including combining marks and
+/// a joined emoji sequence.
 pub(crate) fn unicode_fragment() -> impl Strategy<Value = &'static str> {
     proptest::sample::select(vec![
         "café",
@@ -35,6 +39,8 @@ pub(crate) fn unicode_fragment() -> impl Strategy<Value = &'static str> {
     ])
 }
 
+/// Builds two chapters with inline joins and caller-supplied whitespace.
+/// The ZIP entries are written in reverse spine order.
 pub(crate) fn book_with_inline_and_chapter_boundaries(
     first: &str,
     second: &str,
@@ -59,6 +65,9 @@ pub(crate) fn book_with_inline_and_chapter_boundaries(
 }
 
 proptest! {
+    /// EPUB and plain text yield the same word and sentence spans for the
+    /// same plaintext and language. EPUB endpoints map back across inline
+    /// joins to the original plaintext byte offsets.
     #[test]
     fn epub_and_txt_agree_on_segmentation_and_epub_endpoints_round_trip(
         first in unicode_fragment(),
