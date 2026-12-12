@@ -5,12 +5,14 @@ use proptest::{prelude::*, sample::Index};
 use super::{MapRunError, SourceMap};
 use crate::{Document, DocumentMetadata, ExtractedDocument, TextOffset, epub};
 
+/// A fixture document with a flat, 32-bit UTF-16 source coordinate space.
 struct TestDocument;
 
 impl Document for TestDocument {
     type SourceLocation = u32;
     type Error = Infallible;
 
+    /// Returns an empty extraction; tests register runs directly.
     fn extract(&self) -> Result<ExtractedDocument<Self>, Self::Error> {
         Ok(ExtractedDocument {
             metadata: DocumentMetadata {
@@ -23,14 +25,17 @@ impl Document for TestDocument {
         })
     }
 
+    /// Counts UTF-16 code units.
     fn source_char_width(character: char) -> usize {
         character.len_utf16()
     }
 
+    /// Measures forward distance in the flat source space.
     fn source_distance(start: &u32, end: &u32) -> Option<usize> {
         end.checked_sub(*start).map(|distance| distance as usize)
     }
 
+    /// Advances by UTF-16 units, rejecting 32-bit overflow.
     fn advance_source(start: &u32, distance: usize) -> Option<u32> {
         start.checked_add(u32::try_from(distance).ok()?)
     }
@@ -188,6 +193,8 @@ fn preserves_dom_node_boundaries_and_uses_utf16_offsets() {
     );
 }
 
+/// Nonempty mapped text with separate preceding gaps in plaintext bytes and
+/// source UTF-16 units, plus a key for ordering it in the source.
 #[derive(Clone, Debug)]
 struct GeneratedRun {
     text: String,
@@ -196,6 +203,8 @@ struct GeneratedRun {
     source_order: u8,
 }
 
+/// Generates ASCII and Unicode runs with independent gaps and source order keys.
+/// Zero-length gaps allow adjacent runs to share an endpoint.
 fn generated_runs(count: RangeInclusive<usize>) -> impl Strategy<Value = Vec<GeneratedRun>> {
     let character = prop_oneof![
         3 => proptest::char::range(' ', '~'),
@@ -219,6 +228,7 @@ fn generated_runs(count: RangeInclusive<usize>) -> impl Strategy<Value = Vec<Gen
     proptest::collection::vec(run, count)
 }
 
+/// Pairs generated runs with a permutation of their insertion order.
 fn shuffled_runs() -> impl Strategy<Value = (Vec<GeneratedRun>, Vec<usize>)> {
     generated_runs(2..=8).prop_flat_map(|runs| {
         let indices = (0..runs.len()).collect::<Vec<_>>();
@@ -226,6 +236,7 @@ fn shuffled_runs() -> impl Strategy<Value = (Vec<GeneratedRun>, Vec<usize>)> {
     })
 }
 
+/// Picks a run and an interior UTF-8 character boundary so both halves are nonempty.
 fn splittable_runs() -> impl Strategy<Value = (Vec<GeneratedRun>, (usize, usize))> {
     generated_runs(1..=8)
         .prop_filter(
@@ -247,6 +258,8 @@ fn splittable_runs() -> impl Strategy<Value = (Vec<GeneratedRun>, (usize, usize)
         })
 }
 
+/// Places runs in input order in plaintext and by sort key in the source.
+/// Returns their paired starts in input order and the final endpoint on each side.
 fn place_runs(runs: &[GeneratedRun]) -> (Vec<(TextOffset, u32)>, u64, u32) {
     let mut source_order = (0..runs.len()).collect::<Vec<_>>();
     source_order.sort_by_key(|&index| runs[index].source_order);
@@ -269,6 +282,7 @@ fn place_runs(runs: &[GeneratedRun]) -> (Vec<(TextOffset, u32)>, u64, u32) {
     (starts, text_end, source_end)
 }
 
+/// Builds a map by inserting the prepositioned runs in the supplied index order.
 fn map_in_order(
     runs: &[GeneratedRun],
     starts: &[(TextOffset, u32)],
@@ -283,6 +297,8 @@ fn map_in_order(
     map
 }
 
+/// Compares every lookup in both coordinate systems through one unit beyond
+/// the supplied endpoints.
 fn assert_same_lookups(
     first: &SourceMap<TestDocument>,
     second: &SourceMap<TestDocument>,
@@ -309,6 +325,8 @@ fn assert_same_lookups(
     Ok(())
 }
 
+/// Searches a flat list of character boundaries grouped by run. Uses the
+/// containing character's endpoints first, then exact matches or nearest neighbors.
 fn reference_lookup<K: Copy + Ord, V: Copy + Ord>(
     pairs: impl Iterator<Item = (usize, K, V)> + Clone,
     point: K,
@@ -342,6 +360,8 @@ fn reference_lookup<K: Copy + Ord, V: Copy + Ord>(
 }
 
 proptest! {
+    /// Both lookup directions match a flat scan of character boundaries,
+    /// including gaps, shared endpoints, and positions inside characters.
     #[test]
     fn both_lookups_match_flat_boundary_model(runs in generated_runs(0..=8)) {
         let (starts, text_end, source_end) = place_runs(&runs);
@@ -374,6 +394,8 @@ proptest! {
         }
     }
 
+    /// Inserting the same positioned runs in a different order leaves
+    /// both lookup directions unchanged.
     #[test]
     fn insertion_order_does_not_affect_lookups((runs, order) in shuffled_runs()) {
         prop_assume!(!order.iter().copied().eq(0..runs.len()));
@@ -383,6 +405,8 @@ proptest! {
         assert_same_lookups(&ordered, &shuffled, text_end, source_end)?;
     }
 
+    /// Replacing one run with two touching runs at a character boundary
+    /// leaves all lookups unchanged.
     #[test]
     fn splitting_a_run_preserves_lookups((runs, (split_index, split_byte)) in splittable_runs()) {
         let (starts, text_end, source_end) = place_runs(&runs);
@@ -405,6 +429,8 @@ proptest! {
         assert_same_lookups(&original, &split, text_end, source_end)?;
     }
 
+    /// Empty, overlapping, and overflowing runs return their expected errors
+    /// without changing lookups, including near the maximum offsets.
     #[test]
     fn rejected_insertions_preserve_lookups(
         runs in generated_runs(1..=8),
