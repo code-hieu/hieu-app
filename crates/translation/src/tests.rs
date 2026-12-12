@@ -1,12 +1,15 @@
 use document::{Document, LanguageTag, Selection, TextOffset, TxtDocument};
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 use serde_json::json;
 
-use super::TranslationRequest;
+use super::{InvalidLanguagePair, TranslationRequest};
 
 fn sample_selection() -> Selection<TxtDocument> {
     let plaintext = "This is a sentence. It's pretty short. And this is more text.";
-    let document = TxtDocument::new(plaintext).extract().unwrap().segment(None);
+    let document = TxtDocument::new(plaintext)
+        .extract()
+        .unwrap()
+        .segment(LanguageTag::und());
     let start = plaintext.find("pretty").unwrap();
     document
         .select(
@@ -25,17 +28,18 @@ fn sample_request() -> TranslationRequest {
         "en".parse().unwrap(),
         "fr-CA".parse().unwrap(),
     )
+    .unwrap()
 }
 
 #[test]
 fn takes_the_languages_selected_text_and_context_from_a_selection() {
     let request = sample_request();
 
-    assert_eq!(request.from_language, "en".parse().unwrap());
-    assert_eq!(request.to_language, "fr-CA".parse().unwrap());
-    assert_eq!(request.text, "pretty");
-    assert_eq!(request.before, "It's ");
-    assert_eq!(request.after, " short.");
+    assert_eq!(request.from_language(), &"en".parse().unwrap());
+    assert_eq!(request.to_language(), &"fr-CA".parse().unwrap());
+    assert_eq!(request.text(), "pretty");
+    assert_eq!(request.before(), "It's ");
+    assert_eq!(request.after(), " short.");
 }
 
 #[test]
@@ -53,39 +57,42 @@ fn serializes_the_languages_selected_text_and_context_as_json() {
 }
 
 #[test]
-fn deserializes_language_tags_as_validated_plain_strings() {
-    let request: TranslationRequest = serde_json::from_value(json!({
-        "from_language": "FR-ca",
-        "to_language": "ja",
-        "text": "pretty",
-        "before": "It's ",
-        "after": " short.",
-    }))
-    .unwrap();
-    assert_eq!(request.from_language, "fr-CA".parse().unwrap());
-    assert_eq!(request.to_language, "ja".parse().unwrap());
+fn rejects_undetermined_languages() {
+    let und = || -> LanguageTag { "und".parse().unwrap() };
+    let en = || -> LanguageTag { "en".parse().unwrap() };
+    let text = || "pretty".to_owned();
+    let before = || "It's ".to_owned();
+    let after = || " short.".to_owned();
 
+    assert!(matches!(
+        TranslationRequest::new(und(), en(), text(), before(), after()),
+        Err(InvalidLanguagePair)
+    ));
+    assert!(matches!(
+        TranslationRequest::new(en(), und(), text(), before(), after()),
+        Err(InvalidLanguagePair)
+    ));
     assert!(
-        serde_json::from_value::<TranslationRequest>(json!({
-            "from_language": "not a tag",
-            "to_language": "ja",
-            "text": "pretty",
-            "before": "It's ",
-            "after": " short.",
-        }))
-        .is_err()
+        TranslationRequest::new(en(), "fr".parse().unwrap(), text(), before(), after()).is_ok()
     );
+
+    assert!(matches!(
+        TranslationRequest::from_selection(&sample_selection(), und(), en()),
+        Err(InvalidLanguagePair)
+    ));
+    assert!(matches!(
+        TranslationRequest::from_selection(&sample_selection(), en(), und()),
+        Err(InvalidLanguagePair)
+    ));
 }
 
 #[test]
 fn language_tags_serialize_as_plain_strings() {
-    #[derive(Deserialize, Serialize)]
+    #[derive(Serialize)]
     struct Tag(#[serde(with = "crate::language_tag")] LanguageTag);
 
     assert_eq!(
         serde_json::to_value(Tag("fr-CA".parse().unwrap())).unwrap(),
         json!("fr-CA"),
     );
-    let tag: Tag = serde_json::from_value(json!("FR-ca")).unwrap();
-    assert_eq!(tag.0, "fr-CA".parse().unwrap());
 }

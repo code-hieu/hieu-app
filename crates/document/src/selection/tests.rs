@@ -1,7 +1,7 @@
 use proptest::prelude::*;
 
 use crate::{
-    Document, DocumentMetadata, ExtractedDocument, SourceMap, TextOffset, TextSpan,
+    Document, DocumentMetadata, ExtractedDocument, LanguageTag, SourceMap, TextOffset, TextSpan,
     epub::{
         EpubDocument,
         tests::{book_with_inline_and_chapter_boundaries, location, unicode_fragment},
@@ -21,7 +21,10 @@ fn requested_text(
     direction: super::SelectionDirection,
     max_selection_chars: usize,
 ) -> Option<&str> {
-    let document = TxtDocument::new(plaintext).extract().unwrap().segment(None);
+    let document = TxtDocument::new(plaintext)
+        .extract()
+        .unwrap()
+        .segment(LanguageTag::und());
     let request = (TextOffset(request.start as u64)..TextOffset(request.end as u64)).into();
     let actual = document.request_selection(&request, direction, max_selection_chars)?;
     Some(&plaintext[actual.start.0 as usize..actual.end.0 as usize])
@@ -34,7 +37,10 @@ fn select_text(
     context_sentences: usize,
     max_additional_context_chars: usize,
 ) -> Selection<TxtDocument> {
-    let document = TxtDocument::new(plaintext).extract().unwrap().segment(None);
+    let document = TxtDocument::new(plaintext)
+        .extract()
+        .unwrap()
+        .segment(LanguageTag::und());
     let start = plaintext.find(requested).unwrap();
     document
         .select(
@@ -50,7 +56,10 @@ fn select_text(
 #[test]
 fn sentence_trimming_does_not_split_a_word() {
     let text = "שלום.World is big. Another!";
-    let document = TxtDocument::new(text).extract().unwrap().segment(None);
+    let document = TxtDocument::new(text)
+        .extract()
+        .unwrap()
+        .segment(LanguageTag::und());
     assert!(document.word_boundaries()[0].end > document.sentence_boundaries()[0].end);
 
     let request = 0..text.len();
@@ -88,7 +97,7 @@ fn normalizes_drag_ranges_and_preserves_direction() {
     let document = TxtDocument::new("One café here. Another café.")
         .extract()
         .unwrap()
-        .segment(None);
+        .segment(LanguageTag::und());
     let start = TextOffset(5);
     let end = TextOffset(7);
     let forward = document.select(start, end, 4, 1, 100).unwrap();
@@ -135,7 +144,10 @@ fn whitespace_and_punctuation_alone_are_not_selectable() {
 
 #[test]
 fn empty_document_has_no_selection() {
-    let document = TxtDocument::new("").extract().unwrap().segment(None);
+    let document = TxtDocument::new("")
+        .extract()
+        .unwrap()
+        .segment(LanguageTag::und());
     assert!(
         document
             .select(TextOffset(0), TextOffset(0), 20, 1, 20)
@@ -208,7 +220,7 @@ fn zero_selection_budget_returns_no_selection() {
     let document = TxtDocument::new("One two. Three four.")
         .extract()
         .unwrap()
-        .segment(None);
+        .segment(LanguageTag::und());
     assert!(
         document
             .select(TextOffset(1), TextOffset(11), 0, 2, 100)
@@ -336,7 +348,10 @@ fn zero_neighboring_sentences_still_allows_enclosing_sentence_context() {
     assert_eq!(selection.before, "It's ");
     assert_eq!(selection.after, " short.");
 
-    let document = TxtDocument::new(plaintext).extract().unwrap().segment(None);
+    let document = TxtDocument::new(plaintext)
+        .extract()
+        .unwrap()
+        .segment(LanguageTag::und());
     let middle_sentence = &document.sentence_boundaries()[1];
     assert_eq!(
         document.get_context(middle_sentence, 0, 100),
@@ -433,7 +448,7 @@ fn selection_and_context_strings_partition_the_contextual_range() {
         plaintext: plaintext.to_owned(),
         source_map,
     }
-    .segment(None);
+    .segment(LanguageTag::und());
 
     let caret = location(0, 1, 7);
     let selection = document
@@ -584,7 +599,7 @@ proptest! {
         context_budget in 0usize..70,
         context_sentences in 0usize..5,
     ) {
-        let document = TxtDocument::new(plaintext.as_str()).extract().unwrap().segment(None);
+        let document = TxtDocument::new(plaintext.as_str()).extract().unwrap().segment(LanguageTag::und());
         let document_chars = plaintext.chars().count();
 
         for (selection_budget, context_budget) in [
@@ -628,7 +643,7 @@ proptest! {
         (plaintext, anchor, focus) in selection_input(),
         random_budget in 0usize..70,
     ) {
-        let document = TxtDocument::new(plaintext.as_str()).extract().unwrap().segment(None);
+        let document = TxtDocument::new(plaintext.as_str()).extract().unwrap().segment(LanguageTag::und());
         let request = (anchor.min(focus)..anchor.max(focus)).into();
         let words = document.word_boundaries();
         let sentences = document.sentence_boundaries();
@@ -676,7 +691,7 @@ proptest! {
         context_budget in 0usize..70,
         context_sentences in 0usize..5,
     ) {
-        let document = TxtDocument::new(plaintext.as_str()).extract().unwrap().segment(None);
+        let document = TxtDocument::new(plaintext.as_str()).extract().unwrap().segment(LanguageTag::und());
         let document_chars = plaintext.chars().count();
         for budget in [selection_budget, document_chars] {
             let without_context = document.select(anchor, focus, budget, context_sentences, 0);
@@ -743,7 +758,7 @@ proptest! {
         let book = book_with_inline_and_chapter_boundaries(first, second, third, whitespace);
         let epub = EpubDocument::new(book).extract().unwrap();
         let txt = TxtDocument::new(epub.plaintext.as_str()).extract().unwrap();
-        let language = Some(language.parse().unwrap());
+        let language = language.parse::<LanguageTag>().unwrap();
         let epub = epub.segment(language.clone());
         let txt = txt.segment(language);
         let extracted = epub.extracted_document();

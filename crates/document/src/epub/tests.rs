@@ -81,7 +81,7 @@ proptest! {
         let expected = format!("Read this {first}.\n\n{second} {third}!");
         prop_assert_eq!(epub.plaintext.as_str(), expected.as_str());
         let txt = TxtDocument::new(epub.plaintext.as_str()).extract().unwrap();
-        let language = Some(language.parse::<LanguageTag>().unwrap());
+        let language = language.parse::<LanguageTag>().unwrap();
         let epub = epub.segment(language.clone());
         let txt = txt.segment(language);
 

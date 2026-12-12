@@ -42,22 +42,18 @@ impl<D: Document> SegmentedDocument<D> {
 
 impl<D: Document> ExtractedDocument<D> {
     /// Segments the plaintext using the caller's explicit language choice.
-    /// `None` uses ICU's `und` locale regardless of document metadata.
-    pub fn segment(self, language: Option<LanguageTag>) -> SegmentedDocument<D> {
-        let locale = language.map(|tag| {
-            tag.0
-                .parse::<Locale>()
-                .expect("LanguageTag contains a validated locale")
-                .id
-        });
-        let word_boundaries =
-            segment_spans(&self.plaintext, locale.as_ref(), WORD_OVERRIDES, icu_words);
-        let sentence_boundaries = segment_spans(
-            &self.plaintext,
-            locale.as_ref(),
-            SENTENCE_OVERRIDES,
-            icu_sentences,
-        );
+    ///
+    /// Use [`LanguageTag::und`] when no language is known. Document metadata
+    /// is ignored.
+    pub fn segment(self, language: LanguageTag) -> SegmentedDocument<D> {
+        let locale = language
+            .0
+            .parse::<Locale>()
+            .expect("LanguageTag contains a validated locale")
+            .id;
+        let word_boundaries = segment_spans(&self.plaintext, &locale, WORD_OVERRIDES, icu_words);
+        let sentence_boundaries =
+            segment_spans(&self.plaintext, &locale, SENTENCE_OVERRIDES, icu_sentences);
         SegmentedDocument {
             extracted_document: self,
             word_boundaries,
@@ -73,17 +69,13 @@ const WORD_OVERRIDES: &[(&str, Segmenter)] = &[];
 const SENTENCE_OVERRIDES: &[(&str, Segmenter)] = &[];
 
 /// Uses the full language identifier override first, then a base-language
-/// override, then the default. An absent locale goes directly to the default.
+/// override, then the default.
 fn segment_spans(
     text: &str,
-    locale: Option<&LanguageIdentifier>,
+    locale: &LanguageIdentifier,
     overrides: &[(&str, Segmenter)],
     default: Segmenter,
 ) -> Vec<TextSpan> {
-    let Some(locale) = locale else {
-        return default(text, &LanguageIdentifier::UNKNOWN);
-    };
-
     let identifier = locale.to_string();
     let segmenter = overrides
         .iter()

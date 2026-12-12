@@ -6,18 +6,10 @@ mod tests;
 
 mod language_tag {
     use document::LanguageTag;
-    use serde::{Deserialize, Deserializer, Serializer};
+    use serde::Serializer;
 
     pub fn serialize<S: Serializer>(tag: &LanguageTag, serializer: S) -> Result<S::Ok, S::Error> {
         serializer.serialize_str(tag.as_str())
-    }
-
-    pub fn deserialize<'de, D: Deserializer<'de>>(
-        deserializer: D,
-    ) -> Result<LanguageTag, D::Error> {
-        String::deserialize(deserializer)?
-            .parse()
-            .map_err(serde::de::Error::custom)
     }
 }
 
@@ -25,30 +17,69 @@ mod language_tag {
 ///
 /// `text` is what should be translated. `before` and `after` are only for
 /// disambiguating its meaning; they are not part of the translated result.
-#[derive(Serialize, Deserialize)]
+#[derive(Serialize)]
 pub struct TranslationRequest {
     #[serde(with = "language_tag")]
-    pub from_language: LanguageTag,
+    from_language: LanguageTag,
     #[serde(with = "language_tag")]
-    pub to_language: LanguageTag,
-    pub text: String,
-    pub before: String,
-    pub after: String,
+    to_language: LanguageTag,
+    text: String,
+    before: String,
+    after: String,
 }
 
 impl TranslationRequest {
+    pub fn new(
+        from_language: LanguageTag,
+        to_language: LanguageTag,
+        text: String,
+        before: String,
+        after: String,
+    ) -> Result<Self, InvalidLanguagePair> {
+        if from_language.as_str() == "und" || to_language.as_str() == "und" {
+            return Err(InvalidLanguagePair);
+        }
+        Ok(Self {
+            from_language,
+            to_language,
+            text,
+            before,
+            after,
+        })
+    }
+
     pub fn from_selection<D: document::Document>(
         selection: &Selection<D>,
         from_language: LanguageTag,
         to_language: LanguageTag,
-    ) -> Self {
-        Self {
+    ) -> Result<Self, InvalidLanguagePair> {
+        Self::new(
             from_language,
             to_language,
-            text: selection.text().to_owned(),
-            before: selection.before().to_owned(),
-            after: selection.after().to_owned(),
-        }
+            selection.text().to_owned(),
+            selection.before().to_owned(),
+            selection.after().to_owned(),
+        )
+    }
+
+    pub fn from_language(&self) -> &LanguageTag {
+        &self.from_language
+    }
+
+    pub fn to_language(&self) -> &LanguageTag {
+        &self.to_language
+    }
+
+    pub fn text(&self) -> &str {
+        &self.text
+    }
+
+    pub fn before(&self) -> &str {
+        &self.before
+    }
+
+    pub fn after(&self) -> &str {
+        &self.after
     }
 
     pub fn as_prompt(&self) -> String {
@@ -56,7 +87,13 @@ impl TranslationRequest {
     }
 }
 
+/// A request cannot translate from or into an undetermined language.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+#[error("translation languages must not be undetermined")]
+pub struct InvalidLanguagePair;
+
 #[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct TranslationResponse {
     pub translation: String,
 }

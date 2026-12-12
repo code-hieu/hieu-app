@@ -65,7 +65,7 @@ pub struct DocumentMetadata {
     language: Option<LanguageTag>,
 }
 
-/// A validated language tag, independent of the segmentation backend.
+/// A language tag validated against the IANA registry.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LanguageTag(String);
 
@@ -74,6 +74,11 @@ pub struct LanguageTag(String);
 pub struct InvalidLanguageTag;
 
 impl LanguageTag {
+    /// The tag for an undetermined or unknown language.
+    pub fn und() -> Self {
+        Self("und".to_owned())
+    }
+
     pub fn as_str(&self) -> &str {
         &self.0
     }
@@ -83,7 +88,11 @@ impl FromStr for LanguageTag {
     type Err = InvalidLanguageTag;
 
     fn from_str(tag: &str) -> Result<Self, Self::Err> {
-        let locale = tag
+        let parsed = language_tags::LanguageTag::parse(tag).map_err(|_| InvalidLanguageTag)?;
+        parsed.validate().map_err(|_| InvalidLanguageTag)?;
+        // ICU supplies the canonical stored form used by segmentation.
+        let locale = parsed
+            .as_str()
             .parse::<icu::locale::Locale>()
             .map_err(|_| InvalidLanguageTag)?;
         Ok(Self(locale.to_string()))
