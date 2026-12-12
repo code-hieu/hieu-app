@@ -40,6 +40,8 @@ fn extracts_an_empty_document_without_mapped_runs() {
     );
 }
 
+/// Generates UTF-8 text with mixed line endings, combining marks, emoji, and
+/// an optional leading BOM. Includes empty input.
 fn plaintext() -> impl Strategy<Value = String> {
     let chunk = prop_oneof![
         3 => any::<char>().prop_map(|character| character.to_string()),
@@ -57,12 +59,15 @@ fn plaintext() -> impl Strategy<Value = String> {
 }
 
 proptest! {
+    /// Extraction preserves every input byte, including line endings and a BOM.
     #[test]
     fn extraction_preserves_input_bytes(text in plaintext()) {
         let extracted = TxtDocument::new(text.as_str()).extract().unwrap();
         prop_assert_eq!(extracted.plaintext.as_bytes(), text.as_bytes());
     }
 
+    /// Both lookup directions return the same character boundaries around each
+    /// byte query, including at and just past the end. Empty input has no anchors.
     #[test]
     fn source_map_brackets_utf8_boundaries_in_both_directions(text in plaintext()) {
         let extracted = TxtDocument::new(text.as_str()).extract().unwrap();
