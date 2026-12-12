@@ -1,3 +1,5 @@
+//! Maps unchanged text runs between plaintext and document-specific coordinates.
+
 use std::{
     cmp::Ordering,
     collections::BTreeMap,
@@ -10,10 +12,14 @@ use super::{Document, TextOffset, TextSpan};
 #[cfg(test)]
 mod tests;
 
+/// Why a text run could not be registered. Rejection leaves the map unchanged.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MapRunError {
+    /// The run contains no text.
     EmptyRun,
+    /// The end of the run cannot be represented in one of the coordinate systems.
     OffsetOverflow,
+    /// The run overlaps an existing run in plaintext or source coordinates.
     OverlappingRun,
 }
 
@@ -21,6 +27,7 @@ pub enum MapRunError {
 ///
 /// Runs have disjoint interiors. Their endpoints are mapped and may touch,
 /// so a plaintext boundary can have multiple source locations.
+/// Each coordinate has its own index; run order can differ between them.
 pub struct SourceMap<D: Document> {
     runs: Vec<SourceRun<D::SourceLocation>>,
     by_text_start: BTreeMap<TextOffset, usize>,
@@ -28,6 +35,7 @@ pub struct SourceMap<D: Document> {
 }
 
 impl<D: Document> SourceMap<D> {
+    /// Creates a map with no runs or mapped endpoints.
     pub fn empty() -> Self {
         Self {
             runs: Vec::new(),
@@ -38,8 +46,9 @@ impl<D: Document> SourceMap<D> {
 
     /// Registers unchanged text from one contiguous source region.
     ///
-    /// Leave generated text and skipped source regions between runs. An empty
-    /// run or one overlapping an existing run on either side is rejected.
+    /// Leave generated text and skipped source regions between runs. Runs may
+    /// be added in any order. Endpoints may touch, but interiors must be disjoint
+    /// in both coordinate systems.
     pub fn map_run(
         &mut self,
         text_start: TextOffset,
@@ -90,8 +99,9 @@ impl<D: Document> SourceMap<D> {
         Ok(())
     }
 
-    /// Returns the first and last source locations at an exact match, or the
-    /// closest mapped locations on either side. A missing side is `None`.
+    /// Returns the lowest and highest source locations at an exact match.
+    /// Otherwise returns the nearest mapped locations before and after the
+    /// query in plaintext order, using `None` for a missing side.
     pub fn get_source_locations(
         &self,
         text_offset: TextOffset,
@@ -122,8 +132,9 @@ impl<D: Document> SourceMap<D> {
         )
     }
 
-    /// Returns the first and last text offsets at an exact match, or the
-    /// closest mapped offsets on either side. A missing side is `None`.
+    /// Returns the lowest and highest text offsets at an exact match.
+    /// Otherwise returns the nearest mapped offsets before and after the
+    /// query in source order, using `None` for a missing side.
     pub fn get_text_offsets(
         &self,
         source_loc: D::SourceLocation,
@@ -157,12 +168,15 @@ impl<D: Document> SourceMap<D> {
     }
 }
 
+/// A contiguous mapped span with both endpoints included on each side.
 struct SourceRun<L> {
     text: TextSpan,
     source: Range<L>,
+    /// Only non-ASCII runs need stored text to convert character widths.
     non_ascii_text: Option<Box<str>>,
 }
 
+/// The same character boundary measured from the run's start in both units.
 #[derive(Clone, Copy, Default)]
 struct RunOffset {
     text_bytes: usize,
@@ -170,6 +184,8 @@ struct RunOffset {
 }
 
 impl<L> SourceRun<L> {
+    /// Finds the character boundaries around a distance within this run,
+    /// measured in the chosen coordinate. An exact match returns it twice.
     fn bracket<D: Document<SourceLocation = L>>(
         &self,
         distance: usize,
@@ -199,6 +215,9 @@ impl<L> SourceRun<L> {
     }
 }
 
+/// Resolves a query between runs or at their endpoints. Exact matches take
+/// priority and are sorted by target coordinate; otherwise keep the nearest
+/// endpoint from each side in query order.
 fn bracket_endpoints<P: Ord, Q: Clone + Ord>(
     point: &P,
     before: Option<(&P, &Q)>,
