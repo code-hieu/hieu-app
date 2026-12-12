@@ -1,3 +1,5 @@
+//! Reads the EPUB package and supplies XHTML bodies in spine order.
+
 use std::{
     collections::HashMap,
     io::{Cursor, Read},
@@ -18,13 +20,17 @@ const CONTAINER_NS: &str = "urn:oasis:names:tc:opendocument:xmlns:container";
 const OPF_NS: &str = "http://www.idpf.org/2007/opf";
 const DC_NS: &str = "http://purl.org/dc/elements/1.1/";
 
+/// An open EPUB with its manifest indexed by ID and its spine in package order.
 pub(super) struct Archive<'a> {
     entries: Entries<'a>,
     package_path: String,
     manifest: HashMap<String, Resource>,
+    /// Keeps one slot per `itemref`, even when `idref` is missing.
     spine: Vec<Option<String>>,
 }
 
+/// A manifest item with an unresolved `href` and fallback ID, either of which
+/// may be absent.
 struct Resource {
     is_xhtml: bool,
     href: Option<String>,
@@ -32,6 +38,8 @@ struct Resource {
 }
 
 impl<'a> Archive<'a> {
+    /// Opens the ZIP and reads the package and its metadata. Spine references
+    /// are resolved and XHTML is read only during traversal.
     pub(super) fn open(bytes: &'a [u8]) -> Result<(Self, DocumentMetadata), EpubError> {
         let mut entries = Entries {
             zip: ZipArchive::new(Cursor::new(bytes)).map_err(EpubError::Archive)?,
@@ -93,7 +101,9 @@ impl<'a> Archive<'a> {
         ))
     }
 
-    /// Visits one parsed XHTML body at a time with its original spine index.
+    /// Visits XHTML bodies one at a time, using the original zero-based spine
+    /// index even for fallbacks. Skips non-XHTML items without an XHTML
+    /// fallback and stops on the first error, including visitor errors.
     pub(super) fn for_each_xhtml_body(
         &mut self,
         mut visit: impl FnMut(usize, Node<'_, '_>) -> Result<(), EpubError>,
@@ -120,12 +130,16 @@ impl<'a> Archive<'a> {
     }
 }
 
+/// ZIP reader with a shared budget for decompressed entry bytes.
 struct Entries<'a> {
     zip: ZipArchive<Cursor<&'a [u8]>>,
+    /// Bytes left from the initial 128 MiB budget, counting repeated reads.
     remaining: u64,
 }
 
 impl Entries<'_> {
+    /// Reads one entry within the 16 MiB entry cap and remaining archive budget.
+    /// Decodes UTF-8 or BOM-marked UTF-16 and strips the BOM if present.
     fn read_xml(&mut self, path: &str) -> Result<String, EpubError> {
         let entry = self.zip.by_name(path).map_err(|source| EpubError::Entry {
             path: path.into(),
@@ -174,6 +188,7 @@ impl Entries<'_> {
     }
 }
 
+/// Returns the ZIP path of the first OPF rootfile with a `full-path` in `container.xml`.
 fn package_path(entries: &mut Entries<'_>) -> Result<String, EpubError> {
     let container = entries.read_xml(CONTAINER_PATH)?;
     let container = parse_xml(CONTAINER_PATH, &container)?;
@@ -194,6 +209,8 @@ fn package_path(entries: &mut Entries<'_>) -> Result<String, EpubError> {
     resolve_path("", path)
 }
 
+/// Parses XML with a 500,000-node limit. Accepts legacy DOCTYPE declarations
+/// without internal subsets and never loads external entities.
 fn parse_xml<'a>(path: &str, text: &'a str) -> Result<XmlDocument<'a>, EpubError> {
     let options = |allow_dtd| ParsingOptions {
         allow_dtd,
@@ -202,8 +219,6 @@ fn parse_xml<'a>(path: &str, text: &'a str) -> Result<XmlDocument<'a>, EpubError
     };
     let result = match XmlDocument::parse_with_options(text, options(false)) {
         Err(roxmltree::Error::DtdDetected) => {
-            // Tolerate legacy DOCTYPE declarations without loading external
-            // entities or allowing expansion of internal entity declarations.
             let mut prolog = Reader::from_str(text);
             loop {
                 match prolog.read_event() {
@@ -222,6 +237,7 @@ fn parse_xml<'a>(path: &str, text: &'a str) -> Result<XmlDocument<'a>, EpubError
     })
 }
 
+/// Reports a structural problem in the named ZIP entry.
 fn structure(path: &str, problem: impl Into<String>) -> EpubError {
     EpubError::Structure {
         path: path.into(),
@@ -229,11 +245,13 @@ fn structure(path: &str, problem: impl Into<String>) -> EpubError {
     }
 }
 
+/// Matches an element by local name in the expected namespace or no namespace.
 fn has_tag(node: Node<'_, '_>, name: &str, namespace: &str) -> bool {
     node.has_tag_name((namespace, name))
         || (node.is_element() && node.tag_name().namespace().is_none() && node.has_tag_name(name))
 }
 
+/// Finds the first direct child matching the same rules as [`has_tag`].
 fn child<'a, 'input>(
     node: Node<'a, 'input>,
     name: &str,
@@ -242,6 +260,8 @@ fn child<'a, 'input>(
     node.children().find(|&node| has_tag(node, name, namespace))
 }
 
+/// Follows manifest fallbacks to the first XHTML URL. A chain ending at a
+/// non-XHTML item without a fallback returns `None`; broken or cyclic chains fail.
 fn xhtml_resource<'a>(
     manifest: &'a HashMap<String, Resource>,
     mut id: &'a str,
@@ -269,7 +289,9 @@ fn xhtml_resource<'a>(
     ))
 }
 
-/// Resolves a local EPUB URL to a ZIP entry, without consulting the filesystem.
+/// Resolves a relative URL against the base file's directory, or the ZIP root
+/// if the base is empty. Drops queries and fragments, decodes each segment,
+/// and rejects paths that escape the ZIP root.
 fn resolve_path(base_file: &str, href: &str) -> Result<String, EpubError> {
     let invalid = || EpubError::Path(href.into());
     let path = href.split(['?', '#']).next().unwrap_or_default();
