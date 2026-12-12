@@ -1,3 +1,5 @@
+//! Finds word and sentence spans in extracted plaintext using ICU.
+
 use icu::{
     locale::{LanguageIdentifier, Locale},
     segmenter::{
@@ -11,6 +13,8 @@ use super::{Document, ExtractedDocument, LanguageTag, TextOffset, TextSpan};
 #[cfg(test)]
 mod tests;
 
+/// An extracted document with sorted, non-overlapping UTF-8 byte spans for
+/// words and sentences, stored separately.
 pub struct SegmentedDocument<D: Document> {
     extracted_document: ExtractedDocument<D>,
     word_boundaries: Vec<TextSpan>,
@@ -18,14 +22,19 @@ pub struct SegmentedDocument<D: Document> {
 }
 
 impl<D: Document> SegmentedDocument<D> {
+    /// Borrows the original extraction, including metadata and source map.
     pub fn extracted_document(&self) -> &ExtractedDocument<D> {
         &self.extracted_document
     }
 
+    /// Returns word-like spans in plaintext order, omitting standalone
+    /// punctuation and whitespace.
     pub fn word_boundaries(&self) -> &[TextSpan] {
         &self.word_boundaries
     }
 
+    /// Returns nonempty sentence spans in plaintext order, excluding leading
+    /// and trailing whitespace.
     pub fn sentence_boundaries(&self) -> &[TextSpan] {
         &self.sentence_boundaries
     }
@@ -57,12 +66,14 @@ impl<D: Document> ExtractedDocument<D> {
     }
 }
 
-/// Returns sorted, non-overlapping spans in UTF-8 byte offsets.
+/// Segments text for a language into sorted, non-overlapping UTF-8 byte spans.
 type Segmenter = fn(&str, &LanguageIdentifier) -> Vec<TextSpan>;
 
 const WORD_OVERRIDES: &[(&str, Segmenter)] = &[];
 const SENTENCE_OVERRIDES: &[(&str, Segmenter)] = &[];
 
+/// Uses the full language identifier override first, then a base-language
+/// override, then the default. An absent locale goes directly to the default.
 fn segment_spans(
     text: &str,
     locale: Option<&LanguageIdentifier>,
@@ -86,6 +97,8 @@ fn segment_spans(
     segmenter(text, locale)
 }
 
+/// Keeps ICU breaks classified as word-like, including numbers. Falls back
+/// to ICU's default options if the requested options cannot be loaded.
 fn icu_words(text: &str, locale: &LanguageIdentifier) -> Vec<TextSpan> {
     let mut options = WordBreakOptions::default();
     options.content_locale = Some(locale);
@@ -106,6 +119,8 @@ fn icu_words(text: &str, locale: &LanguageIdentifier) -> Vec<TextSpan> {
     spans
 }
 
+/// Trims whitespace from each ICU sentence and discards empty spans. Falls
+/// back to ICU's default options if the requested options cannot be loaded.
 fn icu_sentences(text: &str, locale: &LanguageIdentifier) -> Vec<TextSpan> {
     let mut options = SentenceBreakOptions::default();
     options.content_locale = Some(locale);
@@ -127,6 +142,7 @@ fn icu_sentences(text: &str, locale: &LanguageIdentifier) -> Vec<TextSpan> {
     spans
 }
 
+/// Wraps a pair of byte offsets as a half-open plaintext span.
 fn text_span(start: usize, end: usize) -> TextSpan {
     (TextOffset(start as u64)..TextOffset(end as u64)).into()
 }
