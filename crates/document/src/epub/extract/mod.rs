@@ -1,3 +1,5 @@
+//! Flattens XHTML bodies into plaintext and maps unchanged runs to their source.
+
 use roxmltree::Node;
 
 use super::{EpubDocument, EpubError, EpubLocation, SourceMap, TextNodeId, TextOffset, XHTML_NS};
@@ -5,6 +7,8 @@ use super::{EpubDocument, EpubError, EpubLocation, SourceMap, TextNodeId, TextOf
 #[cfg(test)]
 mod tests;
 
+/// Separator requests in increasing priority, so a stronger request replaces
+/// a weaker one.
 #[derive(Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord)]
 enum Separator {
     #[default]
@@ -15,13 +19,17 @@ enum Separator {
     Paragraph,
 }
 
+/// Whitespace waiting to be emitted before the next text run.
 #[derive(Clone, Default)]
 struct Pending {
     separator: Separator,
+    /// Explicit `<br>` breaks accumulate independently of separator requests.
     breaks: usize,
+    /// Source of a single literal space that can be emitted unchanged.
     space_source: Option<EpubLocation>,
 }
 
+/// Accumulates plaintext and its source map across spine items.
 pub(super) struct ExtractedText {
     text: String,
     source_map: SourceMap<EpubDocument>,
@@ -29,6 +37,7 @@ pub(super) struct ExtractedText {
 }
 
 impl Default for ExtractedText {
+    /// Starts with empty plaintext, an empty source map, and no pending whitespace.
     fn default() -> Self {
         Self {
             text: String::new(),
@@ -38,6 +47,7 @@ impl Default for ExtractedText {
     }
 }
 
+/// Inherited element context for whitespace and block separator handling.
 #[derive(Clone, Copy, Default)]
 struct TextContext {
     preformatted: bool,
@@ -45,8 +55,11 @@ struct TextContext {
     in_list_item: bool,
 }
 
+/// A step in the depth-first walk of a body.
 enum Visit<'a, 'input> {
     Enter(Node<'a, 'input>, TextContext),
+    /// Restores the previous pending whitespace if the element emitted no
+    /// text; otherwise requests its closing separator.
     Leave {
         separator: Separator,
         text_start: usize,
@@ -55,6 +68,8 @@ enum Visit<'a, 'input> {
 }
 
 impl ExtractedText {
+    /// Appends a body at its original spine index and requests a paragraph
+    /// break before its text. Call in spine order.
     pub(super) fn push_body(
         &mut self,
         spine_index: usize,
@@ -64,10 +79,13 @@ impl ExtractedText {
         self.read_body(body, spine_index)
     }
 
+    /// Returns the plaintext and source map, discarding pending separators.
     pub(super) fn finish(self) -> (String, SourceMap<EpubDocument>) {
         (self.text, self.source_map)
     }
 
+    /// Walks the body in document order. Text in skipped subtrees still counts
+    /// toward later text-node IDs.
     fn read_body(&mut self, body: Node<'_, '_>, spine_index: usize) -> Result<(), EpubError> {
         let mut next_text_node = 0;
         let mut stack = vec![Visit::Enter(body, TextContext::default())];
@@ -157,6 +175,8 @@ impl ExtractedText {
         Ok(())
     }
 
+    /// Preserves preformatted text and collapses HTML whitespace elsewhere.
+    /// Source offsets still advance in UTF-16 units through collapsed runs.
     fn read_text(
         &mut self,
         text: &str,
@@ -203,6 +223,8 @@ impl ExtractedText {
         Ok(())
     }
 
+    /// Keeps the strongest separator request and clears the saved space source
+    /// if a stronger request replaces it.
     fn request(&mut self, separator: Separator) {
         if separator > self.pending.separator {
             self.pending.separator = separator;
@@ -210,6 +232,9 @@ impl ExtractedText {
         }
     }
 
+    /// Emits pending whitespace between text runs, dropping it at the start.
+    /// Uses the larger of the explicit and structural line-break counts and
+    /// maps a space only if it came through unchanged.
     fn flush(&mut self) -> Result<(), EpubError> {
         let pending = std::mem::take(&mut self.pending);
         if self.text.is_empty() {
@@ -238,6 +263,8 @@ impl ExtractedText {
         Ok(())
     }
 
+    /// Maps a nonempty, unchanged run at the current plaintext byte offset
+    /// before appending it.
     fn emit(&mut self, text: &str, source: EpubLocation) -> Result<(), EpubError> {
         self.source_map
             .map_run(TextOffset(self.text.len() as u64), source, text)
@@ -247,6 +274,7 @@ impl ExtractedText {
     }
 }
 
+/// Matches HTML's ASCII whitespace; nonbreaking spaces are preserved.
 fn is_collapsible_space(character: char) -> bool {
     matches!(character, ' ' | '\t' | '\r' | '\n' | '\u{000c}')
 }
