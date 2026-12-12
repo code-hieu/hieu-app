@@ -11,6 +11,8 @@ const CONTAINER: &str = r#"<container xmlns="urn:oasis:names:tc:opendocument:xml
 </container>"#;
 const SVG: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg"/>"#;
 
+/// Builds an in-memory EPUB with the supplied manifest and spine XML.
+/// Writes resource entries in the given order.
 pub(in crate::epub) fn book(manifest: &str, spine: &str, entries: &[(&str, &[u8])]) -> Vec<u8> {
     let mut zip = ZipWriter::new(Cursor::new(Vec::new()));
     let stored = SimpleFileOptions::default().compression_method(CompressionMethod::Stored);
@@ -166,6 +168,8 @@ fn accepts_legacy_doctypes_without_loading_or_expanding_dtd_entities() {
     }
 }
 
+/// Generates a chapter count, a cover position between chapters, and independent
+/// manifest and ZIP entry orders that both include the cover and nav document.
 fn shuffled_archive_orders() -> impl Strategy<Value = (usize, usize, Vec<usize>, Vec<usize>)> {
     (2usize..=8).prop_flat_map(|chapter_count| {
         let indices = (0..chapter_count + 2).collect::<Vec<_>>();
@@ -178,6 +182,8 @@ fn shuffled_archive_orders() -> impl Strategy<Value = (usize, usize, Vec<usize>,
     })
 }
 
+/// Collects spine indices and body text in visit order. Each fixture body must
+/// have a direct text node.
 fn visit_bodies(bytes: &[u8]) -> Result<Vec<(usize, String)>, EpubError> {
     let (mut archive, _) = Archive::open(bytes)?;
     let mut visits = Vec::new();
@@ -188,6 +194,8 @@ fn visit_bodies(bytes: &[u8]) -> Result<Vec<(usize, String)>, EpubError> {
     Ok(visits)
 }
 
+/// Builds SVG manifest items and their ZIP paths. Each target is the numbered
+/// `link-{target}` item to use as that SVG's fallback.
 fn fallback_resources(targets: impl IntoIterator<Item = usize>) -> (String, Vec<String>) {
     let mut manifest = String::new();
     let mut paths = Vec::new();
@@ -204,6 +212,8 @@ fn fallback_resources(targets: impl IntoIterator<Item = usize>) -> (String, Vec<
 }
 
 proptest! {
+    /// Shuffling the manifest and ZIP entries leaves chapter visits in spine
+    /// order. The skipped cover leaves an index gap, and the off-spine nav is omitted.
     #[test]
     fn chapter_visits_follow_the_spine_not_manifest_or_zip_order(
         (chapter_count, skipped_at, manifest_order, zip_order) in shuffled_archive_orders(),
@@ -251,6 +261,8 @@ proptest! {
         prop_assert_eq!(visit_bodies(&bytes).unwrap(), expected);
     }
 
+    /// A chain of SVG fallbacks ending in XHTML yields one visit at the
+    /// originating item's spine index, even after skipped items.
     #[test]
     fn resolves_xhtml_fallback_at_the_original_spine_index(
         links in 1usize..=8,
@@ -286,6 +298,8 @@ proptest! {
         prop_assert_eq!(visit_bodies(&bytes).unwrap(), [(skipped, marker)]);
     }
 
+    /// Fallback cycles, including self-loops and cycles reached through other
+    /// items, report a package structure error before any body is visited.
     #[test]
     fn rejects_cyclic_fallbacks_without_visiting_a_body(
         prefix_length in 0usize..=4,
