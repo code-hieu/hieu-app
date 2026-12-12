@@ -89,6 +89,8 @@ fn language_tags_are_validated_and_normalized() {
     assert!("not a tag".parse::<LanguageTag>().is_err());
 }
 
+/// Builds text from arbitrary Unicode scalars and common segmentation cases,
+/// including multiple scripts, emoji, combining marks, and whitespace.
 fn unicode_text() -> impl Strategy<Value = String> {
     let chunk = prop_oneof![
         any::<char>().prop_map(|character| character.to_string()),
@@ -112,15 +114,19 @@ fn unicode_text() -> impl Strategy<Value = String> {
     proptest::collection::vec(chunk, 0..=20).prop_map(|chunks| chunks.concat())
 }
 
+/// Samples validated language tags across scripts, including region and script subtags.
 fn language_tag() -> impl Strategy<Value = LanguageTag> {
     proptest::sample::select(vec!["en", "fr-CA", "ja", "th", "zh-Hant", "ar"])
         .prop_map(|tag| tag.parse().unwrap())
 }
 
+/// Generates either an explicit language choice or no hint.
 fn language_hint() -> impl Strategy<Value = Option<LanguageTag>> {
     proptest::option::of(language_tag())
 }
 
+/// Builds punctuated Unicode text with optional whitespace before, between,
+/// and after the generated chunks. Includes whitespace-only and empty inputs.
 fn whitespace_padded_sentences() -> impl Strategy<Value = String> {
     let whitespace = proptest::collection::vec(
         proptest::sample::select(vec![
@@ -151,6 +157,8 @@ fn whitespace_padded_sentences() -> impl Strategy<Value = String> {
 }
 
 proptest! {
+    /// Word and sentence spans are nonempty, ordered, non-overlapping UTF-8
+    /// slices of the input for all generated text and language hints.
     #[test]
     fn spans_are_ordered_nonoverlapping_utf8_slices(
         text in unicode_text(),
@@ -177,6 +185,8 @@ proptest! {
         }
     }
 
+    /// Sentence spans trim Unicode whitespace at both edges while covering
+    /// every non-whitespace character.
     #[test]
     fn sentences_cover_non_whitespace_and_trim_their_edges(
         text in whitespace_padded_sentences(),
@@ -200,6 +210,8 @@ proptest! {
         }
     }
 
+    /// Changing only metadata leaves both sets of spans unchanged. Omitting
+    /// the hint calls the default segmenter with `und`, even if `und` has an override.
     #[test]
     fn segmentation_uses_the_caller_language_instead_of_metadata(
         text in unicode_text(),
