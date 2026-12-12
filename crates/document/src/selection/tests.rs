@@ -452,6 +452,8 @@ fn selection_and_context_strings_partition_the_contextual_range() {
     assert!(selection.contextual.source.end == location(0, 2, 4));
 }
 
+/// Generates multilingual plaintext and two independent UTF-8 boundary
+/// offsets, favoring document edges and both sides of whitespace and punctuation.
 fn selection_input() -> impl Strategy<Value = (String, TextOffset, TextOffset)> {
     let word = proptest::sample::select(vec!["a", "café", "e\u{0301}lan", "𐐀é", "世界", "مرحبا"]);
     let sentence = prop_oneof![
@@ -481,20 +483,24 @@ fn selection_input() -> impl Strategy<Value = (String, TextOffset, TextOffset)> 
         })
 }
 
+/// Slices plaintext by byte offsets, returning `None` for an invalid span.
 fn slice_at(plaintext: &str, span: TextSpan) -> Option<&str> {
     plaintext.get(span.start.0 as usize..span.end.0 as usize)
 }
 
+/// Checks strict intersection at both edges; a caret inside a span counts,
+/// while touching endpoints do not.
 fn overlaps(left: TextSpan, right: TextSpan) -> bool {
     left.start < right.end && right.start < left.end
 }
 
+/// Checks whether both inner endpoints lie within the outer endpoints.
 fn encloses(outer: TextSpan, inner: TextSpan) -> bool {
     outer.start <= inner.start && inner.end <= outer.end
 }
 
-/// Enumerates legal candidates in order of preference, without using the
-/// selection code's boundary searches or budget trimming.
+/// Independently enumerates legal spans that contain the anchor word, longest
+/// first within each group. Whole-sentence candidates precede word fallbacks.
 fn reference_candidates(
     words: &[TextSpan],
     sentences: &[TextSpan],
@@ -569,6 +575,8 @@ fn reference_candidates(
 }
 
 proptest! {
+    /// Plain text uses the same offsets for source and plaintext. The returned
+    /// strings partition the contextual span and fit their separate scalar budgets.
     #[test]
     fn selected_ranges_and_strings_agree_and_respect_separate_budgets(
         (plaintext, anchor, focus) in selection_input(),
@@ -613,6 +621,8 @@ proptest! {
         }
     }
 
+    /// The first legal span that fits the budget agrees with the selection
+    /// result in either direction, including at the anchor word's budget limit.
     #[test]
     fn selection_keeps_the_anchor_and_matches_legal_word_and_sentence_spans(
         (plaintext, anchor, focus) in selection_input(),
@@ -657,6 +667,8 @@ proptest! {
         }
     }
 
+    /// Context settings leave the actual selection unchanged. Without trimming,
+    /// reversing the drag preserves the normalized ranges and strings.
     #[test]
     fn context_settings_preserve_selection_and_reversing_an_untrimmed_drag_preserves_context(
         (plaintext, anchor, focus) in selection_input(),
@@ -712,6 +724,9 @@ proptest! {
         }
     }
 
+    /// Equivalent EPUB and plain-text gestures select the same text and context
+    /// across inline joins, collapsed whitespace, and generated chapter breaks.
+    /// EPUB ranges use the inward source anchors at their edges.
     #[test]
     fn epub_and_txt_agree_on_selection_across_inline_boundaries_and_gaps(
         first in unicode_fragment(),
