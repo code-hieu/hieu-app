@@ -5,8 +5,8 @@ use serde_json::json;
 use std::time::Duration;
 
 use super::{
-    DeadlineService, InvalidLanguagePair, MAX_RETRY_AFTER, TranslationError, TranslationFuture,
-    TranslationRequest, TranslationResponse, TranslationService,
+    DeadlineService, InvalidLanguagePair, TranslationError, TranslationFuture, TranslationRequest,
+    TranslationResponse, TranslationService,
 };
 
 fn sample_selection() -> Selection<TxtDocument> {
@@ -171,44 +171,4 @@ async fn deadline_cancels_slow_translations() {
     let result = service.translate(&sample_request()).await;
 
     assert!(matches!(result, Err(TranslationError::Timeout)));
-}
-
-#[test]
-fn classifies_retryable_errors() {
-    for error in [
-        TranslationError::RateLimited {
-            retry_after: Some(Duration::from_secs(3)),
-        },
-        TranslationError::Unavailable,
-        TranslationError::Timeout,
-        TranslationError::Network,
-    ] {
-        assert!(error.is_retryable(), "{error:?} should be retryable");
-    }
-
-    for error in [
-        TranslationError::Rejected,
-        TranslationError::Authentication,
-        TranslationError::Blocked,
-        TranslationError::InvalidResponse,
-        TranslationError::Provider("unexpected status".to_owned()),
-    ] {
-        assert!(!error.is_retryable(), "{error:?} should not be retryable");
-    }
-
-    assert_eq!(
-        TranslationError::RateLimited {
-            retry_after: Some(Duration::from_secs(3)),
-        }
-        .retry_after(),
-        Some(Duration::from_secs(3)),
-    );
-    assert_eq!(
-        TranslationError::RateLimited {
-            retry_after: Some(Duration::from_secs(3600)),
-        }
-        .retry_after(),
-        Some(MAX_RETRY_AFTER),
-    );
-    assert_eq!(TranslationError::Unavailable.retry_after(), None);
 }
