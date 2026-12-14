@@ -1,8 +1,13 @@
 use document::{Document, LanguageTag, Selection, TextOffset, TxtDocument};
+use futures_executor::block_on;
 use serde::Serialize;
 use serde_json::json;
+use std::convert::Infallible;
 
-use super::{InvalidLanguagePair, TranslationRequest};
+use super::{
+    InvalidLanguagePair, TranslationFuture, TranslationRequest, TranslationResponse,
+    TranslationService,
+};
 
 fn sample_selection() -> Selection<TxtDocument> {
     let plaintext = "This is a sentence. It's pretty short. And this is more text.";
@@ -95,4 +100,59 @@ fn language_tags_serialize_as_plain_strings() {
         serde_json::to_value(Tag("fr-CA".parse().unwrap())).unwrap(),
         json!("fr-CA"),
     );
+}
+
+struct ReversingService;
+
+impl TranslationService for ReversingService {
+    type Error = Infallible;
+
+    fn translate<'a>(
+        &'a self,
+        request: &'a TranslationRequest,
+    ) -> TranslationFuture<'a, Self::Error> {
+        Box::pin(async move {
+            Ok(TranslationResponse {
+                translation: request.text().chars().rev().collect(),
+            })
+        })
+    }
+}
+
+struct UnavailableService;
+
+#[derive(Debug, PartialEq, Eq)]
+struct ServiceUnavailable;
+
+impl TranslationService for UnavailableService {
+    type Error = ServiceUnavailable;
+
+    fn translate<'a>(
+        &'a self,
+        _request: &'a TranslationRequest,
+    ) -> TranslationFuture<'a, Self::Error> {
+        Box::pin(async move { Err(ServiceUnavailable) })
+    }
+}
+
+#[test]
+fn delegates_translation_to_the_service() {
+    let response = block_on(ReversingService.translate(&sample_request())).unwrap();
+
+    assert_eq!(response.translation, "ytterp");
+}
+
+#[test]
+fn surfaces_service_errors() {
+    let result = block_on(UnavailableService.translate(&sample_request()));
+
+    assert_eq!(result.unwrap_err(), ServiceUnavailable);
+}
+
+#[test]
+fn supports_dynamic_dispatch() {
+    let service: Box<dyn TranslationService<Error = Infallible>> = Box::new(ReversingService);
+    let response = block_on(service.translate(&sample_request())).unwrap();
+
+    assert_eq!(response.translation, "ytterp");
 }

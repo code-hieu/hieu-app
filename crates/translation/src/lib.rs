@@ -1,3 +1,5 @@
+use std::{future::Future, pin::Pin};
+
 use document::{LanguageTag, Selection};
 use serde::{Deserialize, Serialize};
 
@@ -92,8 +94,24 @@ impl TranslationRequest {
 #[error("translation languages must not be undetermined")]
 pub struct InvalidLanguagePair;
 
-#[derive(Serialize, Deserialize)]
+#[derive(Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct TranslationResponse {
     pub translation: String,
+}
+
+/// A boxed future returned by [`TranslationService::translate`].
+pub type TranslationFuture<'a, E> =
+    Pin<Box<dyn Future<Output = Result<TranslationResponse, E>> + Send + 'a>>;
+
+/// A provider that translates reader selections.
+pub trait TranslationService: Send + Sync {
+    /// The error returned when a translation cannot be produced.
+    type Error;
+
+    /// Translates the selected text in `request`.
+    fn translate<'a>(
+        &'a self,
+        request: &'a TranslationRequest,
+    ) -> TranslationFuture<'a, Self::Error>;
 }
