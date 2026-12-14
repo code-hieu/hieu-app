@@ -1,3 +1,5 @@
+use std::time::Duration;
+
 use reqwest::header::{HeaderMap, HeaderValue};
 use serde_json::json;
 
@@ -209,4 +211,118 @@ async fn connection_failures_map_to_network_errors() {
     let result = service.send(&body).await;
 
     assert!(matches!(result, Err(TranslationError::Network)));
+}
+
+async fn error_for(status: usize, headers: &[(&str, &str)], body: &str) -> TranslationError {
+    let mut server = mockito::Server::new_async().await;
+    let url = format!("{}/v1/chat/completions", server.url())
+        .parse()
+        .unwrap();
+    let service = ChatCompletionsService::new(ChatCompletionsConfig::new(url, "custom-model"));
+    let request_body = service.request_body(&sample_request());
+    let mut mock = server
+        .mock("POST", "/v1/chat/completions")
+        .with_status(status)
+        .with_body(body);
+    for &(name, value) in headers {
+        mock = mock.with_header(name, value);
+    }
+    let mock = mock.create_async().await;
+
+    let response = service.send(&request_body).await.unwrap();
+    let error = service.check_status(response).await.unwrap_err();
+    mock.assert_async().await;
+    error
+}
+
+#[tokio::test]
+async fn authentication_and_rejected_statuses_map_to_their_errors() {
+    for status in [401, 403] {
+        assert_eq!(
+            error_for(status, &[], "").await,
+            TranslationError::Authentication
+        );
+    }
+    for status in [400, 404, 422] {
+        assert_eq!(error_for(status, &[], "").await, TranslationError::Rejected);
+    }
+}
+
+#[tokio::test]
+async fn rate_limits_use_the_retry_after_header_when_present() {
+    assert_eq!(
+        error_for(429, &[("retry-after", "7")], "").await,
+        TranslationError::RateLimited {
+            retry_after: Some(Duration::from_secs(7)),
+        }
+    );
+    assert_eq!(
+        error_for(429, &[], "").await,
+        TranslationError::RateLimited { retry_after: None }
+    );
+    assert_eq!(
+        error_for(429, &[("retry-after", "not seconds")], "").await,
+        TranslationError::RateLimited { retry_after: None }
+    );
+}
+
+#[tokio::test]
+async fn server_errors_map_to_unavailable() {
+    for status in [500, 502, 503, 599] {
+        assert_eq!(
+            error_for(status, &[], "").await,
+            TranslationError::Unavailable
+        );
+    }
+}
+
+#[tokio::test]
+async fn other_errors_use_sanitized_and_truncated_provider_messages() {
+    assert_eq!(
+        error_for(
+            418,
+            &[],
+            r#"{"error":{"message":"  explicit provider message  ","type":"token"}}"#,
+        )
+        .await,
+        TranslationError::Provider("explicit provider message".to_owned()),
+    );
+    assert_eq!(
+        error_for(418, &[], "  plain text error  ").await,
+        TranslationError::Provider("plain text error".to_owned()),
+    );
+    assert_eq!(
+        error_for(418, &[], "   ").await,
+        TranslationError::Provider("HTTP 418".to_owned()),
+    );
+
+    let long_body = "x".repeat(250);
+    let TranslationError::Provider(message) = error_for(418, &[], &long_body).await else {
+        panic!("expected a provider error");
+    };
+    assert_eq!(message.chars().count(), 201);
+    assert!(message.ends_with('…'));
+    assert!(message.starts_with(&"x".repeat(200)));
+}
+
+#[tokio::test]
+async fn successful_statuses_pass_through() {
+    let mut server = mockito::Server::new_async().await;
+    let url = format!("{}/v1/chat/completions", server.url())
+        .parse()
+        .unwrap();
+    let service = ChatCompletionsService::new(ChatCompletionsConfig::new(url, "custom-model"));
+    let request_body = service.request_body(&sample_request());
+    let mock = server
+        .mock("POST", "/v1/chat/completions")
+        .with_status(200)
+        .with_body("ok")
+        .create_async()
+        .await;
+
+    let response = service.send(&request_body).await.unwrap();
+    let response = service.check_status(response).await.unwrap();
+
+    assert_eq!(response.status(), reqwest::StatusCode::OK);
+    mock.assert_async().await;
 }
