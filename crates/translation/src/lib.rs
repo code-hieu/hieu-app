@@ -103,6 +103,9 @@ pub struct TranslationResponse {
 /// The longest provider-suggested delay that a retry will honor.
 pub const MAX_RETRY_AFTER: Duration = Duration::from_secs(20);
 
+/// The timeout applied to a single provider request attempt.
+pub const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
+
 /// The total time allowed for a translation, including retries.
 pub const TRANSLATION_DEADLINE: Duration = Duration::from_secs(60);
 

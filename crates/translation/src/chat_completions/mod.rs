@@ -7,7 +7,7 @@ use reqwest::{
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    TranslationError, TranslationFuture, TranslationRequest, TranslationResponse,
+    REQUEST_TIMEOUT, TranslationError, TranslationFuture, TranslationRequest, TranslationResponse,
     TranslationService,
 };
 
@@ -95,11 +95,15 @@ pub struct ChatCompletionsService {
 }
 
 impl ChatCompletionsService {
+    /// Creates a service whose HTTP client times out each request after
+    /// [`REQUEST_TIMEOUT`]. Wrap it in [`crate::DeadlineService`] to bound
+    /// retries too.
     pub fn new(config: ChatCompletionsConfig) -> Self {
-        Self {
-            client: reqwest::Client::new(),
-            config,
-        }
+        let client = reqwest::Client::builder()
+            .timeout(REQUEST_TIMEOUT)
+            .build()
+            .expect("failed to build HTTP client");
+        Self { client, config }
     }
 
     pub fn config(&self) -> &ChatCompletionsConfig {

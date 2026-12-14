@@ -213,6 +213,35 @@ async fn connection_failures_map_to_network_errors() {
     assert!(matches!(result, Err(TranslationError::Network)));
 }
 
+#[tokio::test]
+async fn request_timeouts_map_to_timeout_errors() {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    let server = std::thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        std::thread::sleep(Duration::from_millis(200));
+        let _ = std::io::Write::write_all(
+            &mut stream,
+            b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\n{}",
+        );
+    });
+    let url = format!("http://{addr}/v1/chat/completions")
+        .parse()
+        .unwrap();
+    let config = ChatCompletionsConfig::new(url, "custom-model");
+    let body = ChatCompletionsService::new(config.clone()).request_body(&sample_request());
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_millis(50))
+        .build()
+        .unwrap();
+    let service = ChatCompletionsService { client, config };
+
+    let result = service.send(&body).await;
+
+    assert!(matches!(result, Err(TranslationError::Timeout)));
+    server.join().unwrap();
+}
+
 async fn error_for(status: usize, headers: &[(&str, &str)], body: &str) -> TranslationError {
     let mut server = mockito::Server::new_async().await;
     let url = format!("{}/v1/chat/completions", server.url())
