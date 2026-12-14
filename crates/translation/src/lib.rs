@@ -11,7 +11,7 @@ mod chat_completions;
 mod error;
 mod prompt;
 
-pub use chat_completions::ChatCompletionsConfig;
+pub use chat_completions::{ChatCompletionsConfig, ChatCompletionsService};
 pub use error::{InvalidLanguagePair, TranslationError};
 pub use prompt::{PROMPT_VERSION, Prompt};
 

@@ -1,6 +1,8 @@
 use reqwest::header::{HeaderMap, HeaderValue};
 
-use super::ChatCompletionsConfig;
+use crate::TranslationService;
+
+use super::{ChatCompletionsConfig, ChatCompletionsService};
 
 fn endpoint() -> reqwest::Url {
     "https://api.openai.com/v1/chat/completions"
@@ -49,4 +51,23 @@ fn debug_shows_none_when_no_api_key_is_configured() {
 
     assert!(debug.contains("api_key: None"));
     assert!(!debug.contains("[redacted]"));
+}
+
+#[test]
+fn service_reports_provider_and_configured_model() {
+    let config = ChatCompletionsConfig::new(endpoint(), "custom-model");
+    let service = ChatCompletionsService::new(config);
+
+    assert_eq!(service.provider(), "openai-chat-completions");
+    assert_eq!(service.model(), "custom-model");
+    assert_eq!(service.config().endpoint, endpoint());
+}
+
+#[test]
+fn service_metadata_is_available_through_dynamic_dispatch() {
+    let config = ChatCompletionsConfig::new(endpoint(), "custom-model");
+    let service: Box<dyn TranslationService> = Box::new(ChatCompletionsService::new(config));
+
+    assert_eq!(service.provider(), "openai-chat-completions");
+    assert_eq!(service.model(), "custom-model");
 }

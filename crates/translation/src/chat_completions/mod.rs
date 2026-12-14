@@ -2,6 +2,8 @@ use std::fmt;
 
 use reqwest::{Url, header::HeaderMap};
 
+use crate::{TranslationFuture, TranslationRequest, TranslationService};
+
 #[cfg(test)]
 mod tests;
 
@@ -43,5 +45,41 @@ impl fmt::Debug for ChatCompletionsConfig {
             .field("extra_headers", &header_names)
             .field("temperature", &self.temperature)
             .finish()
+    }
+}
+
+/// Service for endpoints exposing OpenAI-compatible chat completions.
+pub struct ChatCompletionsService {
+    client: reqwest::Client,
+    config: ChatCompletionsConfig,
+}
+
+impl ChatCompletionsService {
+    pub fn new(config: ChatCompletionsConfig) -> Self {
+        Self {
+            client: reqwest::Client::new(),
+            config,
+        }
+    }
+
+    pub fn config(&self) -> &ChatCompletionsConfig {
+        &self.config
+    }
+}
+
+impl TranslationService for ChatCompletionsService {
+    fn provider(&self) -> &str {
+        "openai-chat-completions"
+    }
+
+    fn model(&self) -> &str {
+        &self.config.model
+    }
+
+    fn translate<'a>(&'a self, _request: &'a TranslationRequest) -> TranslationFuture<'a> {
+        Box::pin(async move {
+            let _ = &self.client;
+            todo!("chat completions translation is not implemented yet")
+        })
     }
 }
