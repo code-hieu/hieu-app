@@ -5,7 +5,7 @@ use serde_json::json;
 use std::time::Duration;
 
 use super::{
-    InvalidLanguagePair, TranslationError, TranslationFuture, TranslationRequest,
+    InvalidLanguagePair, MAX_RETRY_AFTER, TranslationError, TranslationFuture, TranslationRequest,
     TranslationResponse, TranslationService,
 };
 
@@ -173,6 +173,13 @@ fn classifies_retryable_errors() {
         }
         .retry_after(),
         Some(Duration::from_secs(3)),
+    );
+    assert_eq!(
+        TranslationError::RateLimited {
+            retry_after: Some(Duration::from_secs(3600)),
+        }
+        .retry_after(),
+        Some(MAX_RETRY_AFTER),
     );
     assert_eq!(TranslationError::Unavailable.retry_after(), None);
 }

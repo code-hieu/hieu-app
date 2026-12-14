@@ -100,6 +100,12 @@ pub struct TranslationResponse {
     pub translation: String,
 }
 
+/// The longest provider-suggested delay that a retry will honor.
+pub const MAX_RETRY_AFTER: Duration = Duration::from_secs(20);
+
+/// The total time allowed for a translation, including retries.
+pub const TRANSLATION_DEADLINE: Duration = Duration::from_secs(60);
+
 /// The reason a translation could not be produced.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[non_exhaustive]
@@ -142,10 +148,17 @@ impl TranslationError {
         )
     }
 
-    /// Returns the provider's suggested delay before retrying.
+    /// Returns the provider's suggested delay before retrying, capped at
+    /// [`MAX_RETRY_AFTER`].
+    ///
+    /// `None` means the provider gave no hint, so the caller chooses the
+    /// delay. [`TRANSLATION_DEADLINE`] bounds the total time spent across
+    /// attempts.
     pub fn retry_after(&self) -> Option<Duration> {
         match self {
-            Self::RateLimited { retry_after } => *retry_after,
+            Self::RateLimited { retry_after } => {
+                retry_after.map(|delay| delay.min(MAX_RETRY_AFTER))
+            }
             _ => None,
         }
     }
