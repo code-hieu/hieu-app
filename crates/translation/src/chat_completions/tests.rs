@@ -1,6 +1,7 @@
 use reqwest::header::{HeaderMap, HeaderValue};
+use serde_json::json;
 
-use crate::TranslationService;
+use crate::{TranslationRequest, TranslationService};
 
 use super::{ChatCompletionsConfig, ChatCompletionsService};
 
@@ -8,6 +9,17 @@ fn endpoint() -> reqwest::Url {
     "https://api.openai.com/v1/chat/completions"
         .parse()
         .unwrap()
+}
+
+fn sample_request() -> TranslationRequest {
+    TranslationRequest::new(
+        "en".parse().unwrap(),
+        "fr-CA".parse().unwrap(),
+        "pretty".to_owned(),
+        "It's ".to_owned(),
+        " short.".to_owned(),
+    )
+    .unwrap()
 }
 
 #[test]
@@ -70,4 +82,39 @@ fn service_metadata_is_available_through_dynamic_dispatch() {
 
     assert_eq!(service.provider(), "openai-chat-completions");
     assert_eq!(service.model(), "custom-model");
+}
+
+#[test]
+fn request_body_contains_model_messages_and_temperature() {
+    let mut config = ChatCompletionsConfig::new(endpoint(), "custom-model");
+    config.temperature = Some(0.25);
+    let service = ChatCompletionsService::new(config);
+    let request = sample_request();
+    let prompt = request.to_prompt();
+    let body = service.request_body(&request);
+
+    assert_eq!(
+        serde_json::to_value(body).unwrap(),
+        json!({
+            "model": "custom-model",
+            "messages": [
+                {"role": "system", "content": prompt.system},
+                {"role": "user", "content": prompt.user},
+            ],
+            "temperature": 0.25,
+        }),
+    );
+}
+
+#[test]
+fn request_body_omits_temperature_when_not_configured() {
+    let mut config = ChatCompletionsConfig::new(endpoint(), "custom-model");
+    config.temperature = None;
+    let service = ChatCompletionsService::new(config);
+    let body = service.request_body(&sample_request());
+
+    let value = serde_json::to_value(body).unwrap();
+    assert!(value.get("temperature").is_none());
+    assert_eq!(value["model"], "custom-model");
+    assert_eq!(value["messages"].as_array().unwrap().len(), 2);
 }

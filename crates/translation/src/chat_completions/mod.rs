@@ -1,6 +1,7 @@
 use std::fmt;
 
 use reqwest::{Url, header::HeaderMap};
+use serde::Serialize;
 
 use crate::{TranslationFuture, TranslationRequest, TranslationService};
 
@@ -48,6 +49,20 @@ impl fmt::Debug for ChatCompletionsConfig {
     }
 }
 
+#[derive(Serialize)]
+struct ChatCompletionsBody {
+    model: String,
+    messages: Vec<ChatMessage>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    temperature: Option<f32>,
+}
+
+#[derive(Serialize)]
+struct ChatMessage {
+    role: &'static str,
+    content: String,
+}
+
 /// Service for endpoints exposing OpenAI-compatible chat completions.
 pub struct ChatCompletionsService {
     client: reqwest::Client,
@@ -65,6 +80,24 @@ impl ChatCompletionsService {
     pub fn config(&self) -> &ChatCompletionsConfig {
         &self.config
     }
+
+    fn request_body(&self, request: &TranslationRequest) -> ChatCompletionsBody {
+        let prompt = request.to_prompt();
+        ChatCompletionsBody {
+            model: self.config.model.clone(),
+            messages: vec![
+                ChatMessage {
+                    role: "system",
+                    content: prompt.system.to_owned(),
+                },
+                ChatMessage {
+                    role: "user",
+                    content: prompt.user,
+                },
+            ],
+            temperature: self.config.temperature,
+        }
+    }
 }
 
 impl TranslationService for ChatCompletionsService {
@@ -76,9 +109,10 @@ impl TranslationService for ChatCompletionsService {
         &self.config.model
     }
 
-    fn translate<'a>(&'a self, _request: &'a TranslationRequest) -> TranslationFuture<'a> {
+    fn translate<'a>(&'a self, request: &'a TranslationRequest) -> TranslationFuture<'a> {
         Box::pin(async move {
             let _ = &self.client;
+            let _ = self.request_body(request);
             todo!("chat completions translation is not implemented yet")
         })
     }
