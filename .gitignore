@@ -2,3 +2,4 @@
 /node_modules/
 /frontend/dist/
 /crates/hieu/gen/schemas/
+.env*
