@@ -105,6 +105,14 @@ fn language_tags_serialize_as_plain_strings() {
 struct ReversingService;
 
 impl TranslationService for ReversingService {
+    fn provider(&self) -> &str {
+        "test"
+    }
+
+    fn model(&self) -> &str {
+        "reversing-1"
+    }
+
     fn translate<'a>(&'a self, request: &'a TranslationRequest) -> TranslationFuture<'a> {
         Box::pin(async move {
             Ok(TranslationResponse {
@@ -117,6 +125,14 @@ impl TranslationService for ReversingService {
 struct UnavailableService;
 
 impl TranslationService for UnavailableService {
+    fn provider(&self) -> &str {
+        "test"
+    }
+
+    fn model(&self) -> &str {
+        "unavailable-1"
+    }
+
     fn translate<'a>(&'a self, _request: &'a TranslationRequest) -> TranslationFuture<'a> {
         Box::pin(async move { Err(TranslationError::Unavailable) })
     }
@@ -139,9 +155,19 @@ fn surfaces_service_errors() {
 #[test]
 fn supports_dynamic_dispatch() {
     let service: Box<dyn TranslationService> = Box::new(ReversingService);
+    assert_eq!(service.provider(), "test");
+    assert_eq!(service.model(), "reversing-1");
     let response = block_on(service.translate(&sample_request())).unwrap();
 
     assert_eq!(response.translation, "ytterp");
+}
+
+#[test]
+fn deadline_service_delegates_provider_metadata() {
+    let service = DeadlineService::new(ReversingService);
+
+    assert_eq!(service.provider(), "test");
+    assert_eq!(service.model(), "reversing-1");
 }
 
 #[tokio::test]
@@ -157,6 +183,14 @@ async fn deadline_cancels_slow_translations() {
     struct SlowService;
 
     impl TranslationService for SlowService {
+        fn provider(&self) -> &str {
+            "test"
+        }
+
+        fn model(&self) -> &str {
+            "slow-1"
+        }
+
         fn translate<'a>(&'a self, _request: &'a TranslationRequest) -> TranslationFuture<'a> {
             Box::pin(async move {
                 tokio::time::sleep(Duration::from_secs(3600)).await;

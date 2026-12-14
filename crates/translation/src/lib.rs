@@ -110,6 +110,12 @@ pub type TranslationFuture<'a> =
 
 /// A provider that translates reader selections.
 pub trait TranslationService: Send + Sync {
+    /// Stable identifier for the provider implementation.
+    fn provider(&self) -> &str;
+
+    /// Model identifier configured for this service.
+    fn model(&self) -> &str;
+
     /// Translates the selected text in `request`.
     fn translate<'a>(&'a self, request: &'a TranslationRequest) -> TranslationFuture<'a>;
 }
@@ -138,6 +144,14 @@ impl<S> DeadlineService<S> {
 }
 
 impl<S: TranslationService> TranslationService for DeadlineService<S> {
+    fn provider(&self) -> &str {
+        self.inner.provider()
+    }
+
+    fn model(&self) -> &str {
+        self.inner.model()
+    }
+
     fn translate<'a>(&'a self, request: &'a TranslationRequest) -> TranslationFuture<'a> {
         Box::pin(async move {
             match timeout(self.deadline, self.inner.translate(request)).await {
