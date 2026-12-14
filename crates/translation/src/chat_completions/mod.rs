@@ -4,9 +4,12 @@ use reqwest::{
     StatusCode, Url,
     header::{HeaderMap, RETRY_AFTER},
 };
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
-use crate::{TranslationError, TranslationFuture, TranslationRequest, TranslationService};
+use crate::{
+    TranslationError, TranslationFuture, TranslationRequest, TranslationResponse,
+    TranslationService,
+};
 
 #[cfg(test)]
 mod tests;
@@ -66,6 +69,25 @@ struct ChatMessage {
     content: String,
 }
 
+#[derive(Deserialize)]
+struct ChatCompletionsResponse {
+    choices: Vec<CompletionChoice>,
+}
+
+#[derive(Deserialize)]
+struct CompletionChoice {
+    message: CompletionMessage,
+    #[serde(default)]
+    finish_reason: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct CompletionMessage {
+    content: Option<String>,
+    #[serde(default)]
+    refusal: Option<String>,
+}
+
 /// Service for endpoints exposing OpenAI-compatible chat completions.
 pub struct ChatCompletionsService {
     client: reqwest::Client,
@@ -119,13 +141,7 @@ impl ChatCompletionsService {
             .headers(self.config.extra_headers.clone())
             .send()
             .await
-            .map_err(|error| {
-                if error.is_timeout() {
-                    TranslationError::Timeout
-                } else {
-                    TranslationError::Network
-                }
-            })
+            .map_err(map_reqwest_error)
     }
 
     async fn check_status(
@@ -152,6 +168,42 @@ impl ChatCompletionsService {
             }
         };
         Err(error)
+    }
+
+    async fn parse_response(
+        &self,
+        response: reqwest::Response,
+    ) -> Result<TranslationResponse, TranslationError> {
+        let body = response.text().await.map_err(map_reqwest_error)?;
+        let response: ChatCompletionsResponse =
+            serde_json::from_str(&body).map_err(|_| TranslationError::InvalidResponse)?;
+        let choice = response
+            .choices
+            .into_iter()
+            .next()
+            .ok_or(TranslationError::InvalidResponse)?;
+        let filtered = choice.finish_reason.as_deref() == Some("content_filter")
+            || choice
+                .message
+                .refusal
+                .as_deref()
+                .is_some_and(|refusal| !refusal.trim().is_empty());
+        if filtered {
+            return Err(TranslationError::Blocked);
+        }
+        let content = choice
+            .message
+            .content
+            .ok_or(TranslationError::InvalidResponse)?;
+        serde_json::from_str(&content).map_err(|_| TranslationError::InvalidResponse)
+    }
+}
+
+fn map_reqwest_error(error: reqwest::Error) -> TranslationError {
+    if error.is_timeout() {
+        TranslationError::Timeout
+    } else {
+        TranslationError::Network
     }
 }
 
@@ -205,8 +257,8 @@ impl TranslationService for ChatCompletionsService {
         Box::pin(async move {
             let body = self.request_body(request);
             let response = self.send(&body).await?;
-            let _response = self.check_status(response).await?;
-            todo!("chat completions response parsing is not implemented yet")
+            let response = self.check_status(response).await?;
+            self.parse_response(response).await
         })
     }
 }

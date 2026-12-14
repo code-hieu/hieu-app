@@ -3,7 +3,7 @@ use std::time::Duration;
 use reqwest::header::{HeaderMap, HeaderValue};
 use serde_json::json;
 
-use crate::{TranslationError, TranslationRequest, TranslationService};
+use crate::{TranslationError, TranslationRequest, TranslationResponse, TranslationService};
 
 use super::{ChatCompletionsConfig, ChatCompletionsService};
 
@@ -335,4 +335,101 @@ async fn successful_statuses_pass_through() {
 
     assert_eq!(response.status(), reqwest::StatusCode::OK);
     mock.assert_async().await;
+}
+
+async fn parse_for(body: &str) -> Result<TranslationResponse, TranslationError> {
+    let mut server = mockito::Server::new_async().await;
+    let url = format!("{}/v1/chat/completions", server.url())
+        .parse()
+        .unwrap();
+    let service = ChatCompletionsService::new(ChatCompletionsConfig::new(url, "custom-model"));
+    let request_body = service.request_body(&sample_request());
+    let mock = server
+        .mock("POST", "/v1/chat/completions")
+        .with_status(200)
+        .with_body(body)
+        .create_async()
+        .await;
+
+    let response = service.send(&request_body).await.unwrap();
+    let response = service.check_status(response).await.unwrap();
+    let result = service.parse_response(response).await;
+    mock.assert_async().await;
+    result
+}
+
+#[tokio::test]
+async fn parses_chat_completion_content_into_a_translation_response() {
+    let body = json!({
+        "choices": [{
+            "message": {"role": "assistant", "content": "{\"translation\":\"très joli 🌸\"}"},
+            "finish_reason": "stop",
+        }],
+        "usage": {"total_tokens": 42},
+    });
+    let response = parse_for(&body.to_string()).await.unwrap();
+
+    assert_eq!(response.translation, "très joli 🌸");
+}
+
+#[tokio::test]
+async fn translates_end_to_end_through_the_service() {
+    let mut server = mockito::Server::new_async().await;
+    let url = format!("{}/v1/chat/completions", server.url())
+        .parse()
+        .unwrap();
+    let mut config = ChatCompletionsConfig::new(url, "custom-model");
+    config.api_key = Some("secret".to_owned());
+    let service = ChatCompletionsService::new(config);
+    let mock = server
+        .mock("POST", "/v1/chat/completions")
+        .match_header("authorization", "Bearer secret")
+        .with_status(200)
+        .with_body(
+            json!({
+                "choices": [{
+                    "message": {"content": "{\"translation\":\"joli\"}"},
+                    "finish_reason": "stop",
+                }],
+            })
+            .to_string(),
+        )
+        .create_async()
+        .await;
+
+    let response = service.translate(&sample_request()).await.unwrap();
+
+    assert_eq!(response.translation, "joli");
+    mock.assert_async().await;
+}
+
+#[tokio::test]
+async fn malformed_provider_responses_map_to_invalid_response() {
+    let cases = [
+        "not json",
+        "{}",
+        r#"{"choices":[]}"#,
+        r#"{"choices":[{"message":{"content":null}}]}"#,
+        r#"{"choices":[{"message":{"content":"not json"}}]}"#,
+        r#"{"choices":[{"message":{"content":"{\"translation\":1}"}}]}"#,
+        r#"{"choices":[{"message":{"content":"{\"translation\":\"ok\",\"extra\":true}"}}]}"#,
+        r#"{"choices":[{"message":{"content":"{\"wrong\":\"ok\"}"}}]}"#,
+    ];
+    for body in cases {
+        assert_eq!(
+            parse_for(body).await,
+            Err(TranslationError::InvalidResponse),
+            "body: {body}",
+        );
+    }
+}
+
+#[tokio::test]
+async fn content_filters_and_refusals_map_to_blocked() {
+    for body in [
+        r#"{"choices":[{"message":{"content":null},"finish_reason":"content_filter"}]}"#,
+        r#"{"choices":[{"message":{"content":null,"refusal":"I can't help with that."},"finish_reason":"stop"}]}"#,
+    ] {
+        assert_eq!(parse_for(body).await, Err(TranslationError::Blocked));
+    }
 }
