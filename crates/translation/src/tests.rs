@@ -2,11 +2,11 @@ use document::{Document, LanguageTag, Selection, TextOffset, TxtDocument};
 use futures_executor::block_on;
 use serde::Serialize;
 use serde_json::json;
-use std::convert::Infallible;
+use std::time::Duration;
 
 use super::{
-    InvalidLanguagePair, TranslationFuture, TranslationRequest, TranslationResponse,
-    TranslationService,
+    InvalidLanguagePair, TranslationError, TranslationFuture, TranslationRequest,
+    TranslationResponse, TranslationService,
 };
 
 fn sample_selection() -> Selection<TxtDocument> {
@@ -105,12 +105,7 @@ fn language_tags_serialize_as_plain_strings() {
 struct ReversingService;
 
 impl TranslationService for ReversingService {
-    type Error = Infallible;
-
-    fn translate<'a>(
-        &'a self,
-        request: &'a TranslationRequest,
-    ) -> TranslationFuture<'a, Self::Error> {
+    fn translate<'a>(&'a self, request: &'a TranslationRequest) -> TranslationFuture<'a> {
         Box::pin(async move {
             Ok(TranslationResponse {
                 translation: request.text().chars().rev().collect(),
@@ -121,17 +116,9 @@ impl TranslationService for ReversingService {
 
 struct UnavailableService;
 
-#[derive(Debug, PartialEq, Eq)]
-struct ServiceUnavailable;
-
 impl TranslationService for UnavailableService {
-    type Error = ServiceUnavailable;
-
-    fn translate<'a>(
-        &'a self,
-        _request: &'a TranslationRequest,
-    ) -> TranslationFuture<'a, Self::Error> {
-        Box::pin(async move { Err(ServiceUnavailable) })
+    fn translate<'a>(&'a self, _request: &'a TranslationRequest) -> TranslationFuture<'a> {
+        Box::pin(async move { Err(TranslationError::Unavailable) })
     }
 }
 
@@ -146,13 +133,46 @@ fn delegates_translation_to_the_service() {
 fn surfaces_service_errors() {
     let result = block_on(UnavailableService.translate(&sample_request()));
 
-    assert_eq!(result.unwrap_err(), ServiceUnavailable);
+    assert!(matches!(result, Err(TranslationError::Unavailable)));
 }
 
 #[test]
 fn supports_dynamic_dispatch() {
-    let service: Box<dyn TranslationService<Error = Infallible>> = Box::new(ReversingService);
+    let service: Box<dyn TranslationService> = Box::new(ReversingService);
     let response = block_on(service.translate(&sample_request())).unwrap();
 
     assert_eq!(response.translation, "ytterp");
+}
+
+#[test]
+fn classifies_retryable_errors() {
+    for error in [
+        TranslationError::RateLimited {
+            retry_after: Some(Duration::from_secs(3)),
+        },
+        TranslationError::Unavailable,
+        TranslationError::Timeout,
+        TranslationError::Network,
+    ] {
+        assert!(error.is_retryable(), "{error:?} should be retryable");
+    }
+
+    for error in [
+        TranslationError::Rejected,
+        TranslationError::Authentication,
+        TranslationError::Blocked,
+        TranslationError::InvalidResponse,
+        TranslationError::Provider("unexpected status".to_owned()),
+    ] {
+        assert!(!error.is_retryable(), "{error:?} should not be retryable");
+    }
+
+    assert_eq!(
+        TranslationError::RateLimited {
+            retry_after: Some(Duration::from_secs(3)),
+        }
+        .retry_after(),
+        Some(Duration::from_secs(3)),
+    );
+    assert_eq!(TranslationError::Unavailable.retry_after(), None);
 }
