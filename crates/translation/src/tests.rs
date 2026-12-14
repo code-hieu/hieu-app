@@ -5,8 +5,8 @@ use serde_json::json;
 use std::time::Duration;
 
 use super::{
-    InvalidLanguagePair, MAX_RETRY_AFTER, TranslationError, TranslationFuture, TranslationRequest,
-    TranslationResponse, TranslationService,
+    DeadlineService, InvalidLanguagePair, MAX_RETRY_AFTER, TranslationError, TranslationFuture,
+    TranslationRequest, TranslationResponse, TranslationService,
 };
 
 fn sample_selection() -> Selection<TxtDocument> {
@@ -142,6 +142,35 @@ fn supports_dynamic_dispatch() {
     let response = block_on(service.translate(&sample_request())).unwrap();
 
     assert_eq!(response.translation, "ytterp");
+}
+
+#[tokio::test]
+async fn deadline_allows_fast_translations() {
+    let service = DeadlineService::new(ReversingService);
+    let response = service.translate(&sample_request()).await.unwrap();
+
+    assert_eq!(response.translation, "ytterp");
+}
+
+#[tokio::test(start_paused = true)]
+async fn deadline_cancels_slow_translations() {
+    struct SlowService;
+
+    impl TranslationService for SlowService {
+        fn translate<'a>(&'a self, _request: &'a TranslationRequest) -> TranslationFuture<'a> {
+            Box::pin(async move {
+                tokio::time::sleep(Duration::from_secs(3600)).await;
+                Ok(TranslationResponse {
+                    translation: String::new(),
+                })
+            })
+        }
+    }
+
+    let service = DeadlineService::new(SlowService);
+    let result = service.translate(&sample_request()).await;
+
+    assert!(matches!(result, Err(TranslationError::Timeout)));
 }
 
 #[test]

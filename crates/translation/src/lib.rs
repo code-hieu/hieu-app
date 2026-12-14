@@ -2,6 +2,7 @@ use std::{future::Future, pin::Pin, time::Duration};
 
 use document::{LanguageTag, Selection};
 use serde::{Deserialize, Serialize};
+use tokio::time::timeout;
 
 #[cfg(test)]
 mod tests;
@@ -172,4 +173,38 @@ pub type TranslationFuture<'a> =
 pub trait TranslationService: Send + Sync {
     /// Translates the selected text in `request`.
     fn translate<'a>(&'a self, request: &'a TranslationRequest) -> TranslationFuture<'a>;
+}
+
+/// Enforces [`TRANSLATION_DEADLINE`] across a service call and its retries.
+///
+/// Wrap the outermost service so the deadline covers every provider call and
+/// retry delay. Expiry drops the inner future, cancelling an in-flight
+/// request or sleep.
+pub struct DeadlineService<S> {
+    inner: S,
+    deadline: Duration,
+}
+
+impl<S> DeadlineService<S> {
+    pub fn new(inner: S) -> Self {
+        Self {
+            inner,
+            deadline: TRANSLATION_DEADLINE,
+        }
+    }
+
+    pub fn with_deadline(inner: S, deadline: Duration) -> Self {
+        Self { inner, deadline }
+    }
+}
+
+impl<S: TranslationService> TranslationService for DeadlineService<S> {
+    fn translate<'a>(&'a self, request: &'a TranslationRequest) -> TranslationFuture<'a> {
+        Box::pin(async move {
+            match timeout(self.deadline, self.inner.translate(request)).await {
+                Ok(result) => result,
+                Err(_) => Err(TranslationError::Timeout),
+            }
+        })
+    }
 }
