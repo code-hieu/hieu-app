@@ -28,7 +28,7 @@ pub enum TranslationError {
     RateLimited { retry_after: Option<Duration> },
     /// The provider is temporarily unable to serve requests.
     #[error("provider is unavailable")]
-    Unavailable,
+    Unavailable { retry_after: Option<Duration> },
     /// The request exceeded the provider's time limit.
     #[error("request timed out")]
     Timeout,
@@ -48,7 +48,7 @@ impl TranslationError {
     pub fn is_retryable(&self) -> bool {
         matches!(
             self,
-            Self::RateLimited { .. } | Self::Unavailable | Self::Timeout | Self::Network
+            Self::RateLimited { .. } | Self::Unavailable { .. } | Self::Timeout | Self::Network
         )
     }
 
@@ -60,7 +60,7 @@ impl TranslationError {
     /// across attempts.
     pub fn retry_after(&self) -> Option<Duration> {
         match self {
-            Self::RateLimited { retry_after } => {
+            Self::RateLimited { retry_after } | Self::Unavailable { retry_after } => {
                 retry_after.map(|delay| delay.min(MAX_RETRY_AFTER))
             }
             _ => None,

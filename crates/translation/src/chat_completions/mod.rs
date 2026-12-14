@@ -143,7 +143,9 @@ impl ChatCompletionsService {
             429 => TranslationError::RateLimited {
                 retry_after: retry_after(&response),
             },
-            500..=599 => TranslationError::Unavailable,
+            500..=599 => TranslationError::Unavailable {
+                retry_after: retry_after(&response),
+            },
             _ => {
                 let body = response.text().await.unwrap_or_default();
                 TranslationError::Provider(provider_message(status, &body))

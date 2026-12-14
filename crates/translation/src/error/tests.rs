@@ -10,7 +10,7 @@ fn classifies_retryable_errors() {
         TranslationError::RateLimited {
             retry_after: Some(Duration::from_secs(3)),
         },
-        TranslationError::Unavailable,
+        TranslationError::Unavailable { retry_after: None },
         TranslationError::Timeout,
         TranslationError::Network,
     ] {
@@ -41,5 +41,15 @@ fn classifies_retryable_errors() {
         .retry_after(),
         Some(MAX_RETRY_AFTER),
     );
-    assert_eq!(TranslationError::Unavailable.retry_after(), None);
+    assert_eq!(
+        TranslationError::Unavailable { retry_after: None }.retry_after(),
+        None
+    );
+    assert_eq!(
+        TranslationError::Unavailable {
+            retry_after: Some(Duration::from_secs(3600)),
+        }
+        .retry_after(),
+        Some(MAX_RETRY_AFTER),
+    );
 }

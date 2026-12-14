@@ -134,7 +134,7 @@ impl TranslationService for UnavailableService {
     }
 
     fn translate<'a>(&'a self, _request: &'a TranslationRequest) -> TranslationFuture<'a> {
-        Box::pin(async move { Err(TranslationError::Unavailable) })
+        Box::pin(async move { Err(TranslationError::Unavailable { retry_after: None }) })
     }
 }
 
@@ -149,7 +149,10 @@ fn delegates_translation_to_the_service() {
 fn surfaces_service_errors() {
     let result = block_on(UnavailableService.translate(&sample_request()));
 
-    assert!(matches!(result, Err(TranslationError::Unavailable)));
+    assert!(matches!(
+        result,
+        Err(TranslationError::Unavailable { retry_after: None })
+    ));
 }
 
 #[test]

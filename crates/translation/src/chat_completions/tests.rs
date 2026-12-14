@@ -267,13 +267,23 @@ async fn rate_limits_use_the_retry_after_header_when_present() {
 }
 
 #[tokio::test]
-async fn server_errors_map_to_unavailable() {
-    for status in [500, 502, 503, 599] {
+async fn server_errors_map_to_unavailable_with_retry_after_when_present() {
+    for status in [500, 502, 599] {
         assert_eq!(
             error_for(status, &[], "").await,
-            TranslationError::Unavailable
+            TranslationError::Unavailable { retry_after: None }
         );
     }
+    assert_eq!(
+        error_for(503, &[("retry-after", "12")], "").await,
+        TranslationError::Unavailable {
+            retry_after: Some(Duration::from_secs(12)),
+        }
+    );
+    assert_eq!(
+        error_for(503, &[("retry-after", "invalid")], "").await,
+        TranslationError::Unavailable { retry_after: None }
+    );
 }
 
 #[tokio::test]
