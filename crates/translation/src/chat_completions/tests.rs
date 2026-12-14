@@ -1,0 +1,52 @@
+use reqwest::header::{HeaderMap, HeaderValue};
+
+use super::ChatCompletionsConfig;
+
+fn endpoint() -> reqwest::Url {
+    "https://api.openai.com/v1/chat/completions"
+        .parse()
+        .unwrap()
+}
+
+#[test]
+fn new_sets_local_friendly_defaults() {
+    let config = ChatCompletionsConfig::new(endpoint(), "gpt-4o-mini");
+
+    assert_eq!(config.endpoint, endpoint());
+    assert_eq!(config.model, "gpt-4o-mini");
+    assert_eq!(config.api_key, None);
+    assert!(config.extra_headers.is_empty());
+    assert_eq!(config.temperature, Some(0.0));
+}
+
+#[test]
+fn debug_redacts_secrets_and_header_values() {
+    let mut extra_headers = HeaderMap::new();
+    extra_headers.insert("x-secret-header", HeaderValue::from_static("header-secret"));
+    let config = ChatCompletionsConfig {
+        endpoint: endpoint(),
+        model: "model".to_owned(),
+        api_key: Some("api-secret".to_owned()),
+        extra_headers,
+        temperature: Some(0.2),
+    };
+
+    let debug = format!("{config:?}");
+
+    assert!(!debug.contains("api-secret"));
+    assert!(!debug.contains("header-secret"));
+    assert!(debug.contains("[redacted]"));
+    assert!(debug.contains("x-secret-header"));
+    assert!(debug.contains("model"));
+    assert!(debug.contains("0.2"));
+}
+
+#[test]
+fn debug_shows_none_when_no_api_key_is_configured() {
+    let config = ChatCompletionsConfig::new(endpoint(), "model");
+
+    let debug = format!("{config:?}");
+
+    assert!(debug.contains("api_key: None"));
+    assert!(!debug.contains("[redacted]"));
+}

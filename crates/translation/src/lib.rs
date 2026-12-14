@@ -7,9 +7,11 @@ use tokio::time::timeout;
 #[cfg(test)]
 mod tests;
 
+mod chat_completions;
 mod error;
 mod prompt;
 
+pub use chat_completions::ChatCompletionsConfig;
 pub use error::{InvalidLanguagePair, TranslationError};
 pub use prompt::{PROMPT_VERSION, Prompt};
 
