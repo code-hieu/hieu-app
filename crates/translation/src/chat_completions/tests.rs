@@ -1,7 +1,7 @@
 use reqwest::header::{HeaderMap, HeaderValue};
 use serde_json::json;
 
-use crate::{TranslationRequest, TranslationService};
+use crate::{TranslationError, TranslationRequest, TranslationService};
 
 use super::{ChatCompletionsConfig, ChatCompletionsService};
 
@@ -193,4 +193,20 @@ async fn send_omits_auth_without_a_key_and_lets_explicit_headers_win() {
         .await
         .unwrap();
     explicit_auth.assert_async().await;
+}
+
+#[tokio::test]
+async fn connection_failures_map_to_network_errors() {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    drop(listener);
+    let url = format!("http://{addr}/v1/chat/completions")
+        .parse()
+        .unwrap();
+    let service = ChatCompletionsService::new(ChatCompletionsConfig::new(url, "custom-model"));
+    let body = service.request_body(&sample_request());
+
+    let result = service.send(&body).await;
+
+    assert!(matches!(result, Err(TranslationError::Network)));
 }

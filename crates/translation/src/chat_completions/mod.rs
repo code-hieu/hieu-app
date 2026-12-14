@@ -3,7 +3,7 @@ use std::fmt;
 use reqwest::{Url, header::HeaderMap};
 use serde::Serialize;
 
-use crate::{TranslationFuture, TranslationRequest, TranslationService};
+use crate::{TranslationError, TranslationFuture, TranslationRequest, TranslationService};
 
 #[cfg(test)]
 mod tests;
@@ -99,7 +99,10 @@ impl ChatCompletionsService {
         }
     }
 
-    async fn send(&self, body: &ChatCompletionsBody) -> Result<reqwest::Response, reqwest::Error> {
+    async fn send(
+        &self,
+        body: &ChatCompletionsBody,
+    ) -> Result<reqwest::Response, TranslationError> {
         let mut builder = self.client.post(self.config.endpoint.clone()).json(body);
         if let Some(api_key) = self.config.api_key.as_deref()
             && !self
@@ -113,6 +116,13 @@ impl ChatCompletionsService {
             .headers(self.config.extra_headers.clone())
             .send()
             .await
+            .map_err(|error| {
+                if error.is_timeout() {
+                    TranslationError::Timeout
+                } else {
+                    TranslationError::Network
+                }
+            })
     }
 }
 
@@ -128,7 +138,7 @@ impl TranslationService for ChatCompletionsService {
     fn translate<'a>(&'a self, request: &'a TranslationRequest) -> TranslationFuture<'a> {
         Box::pin(async move {
             let body = self.request_body(request);
-            let _response = self.send(&body).await;
+            let _response = self.send(&body).await?;
             todo!("chat completions response handling is not implemented yet")
         })
     }
