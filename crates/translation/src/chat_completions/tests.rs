@@ -118,3 +118,79 @@ fn request_body_omits_temperature_when_not_configured() {
     assert_eq!(value["model"], "custom-model");
     assert_eq!(value["messages"].as_array().unwrap().len(), 2);
 }
+
+#[tokio::test]
+async fn send_posts_json_with_auth_and_extra_headers() {
+    let mut server = mockito::Server::new_async().await;
+    let url = format!("{}/v1/chat/completions", server.url())
+        .parse()
+        .unwrap();
+    let mut config = ChatCompletionsConfig::new(url, "custom-model");
+    config.api_key = Some("api-secret".to_owned());
+    config
+        .extra_headers
+        .insert("x-extra", HeaderValue::from_static("extra-value"));
+    let service = ChatCompletionsService::new(config);
+    let body = service.request_body(&sample_request());
+
+    let mock = server
+        .mock("POST", "/v1/chat/completions")
+        .match_header("authorization", "Bearer api-secret")
+        .match_header("x-extra", "extra-value")
+        .match_header(
+            "content-type",
+            mockito::Matcher::Regex("application/json".to_owned()),
+        )
+        .match_body(mockito::Matcher::Json(serde_json::to_value(&body).unwrap()))
+        .with_status(200)
+        .with_body("{}")
+        .expect(1)
+        .create_async()
+        .await;
+
+    let response = service.send(&body).await.unwrap();
+
+    assert_eq!(response.status(), reqwest::StatusCode::OK);
+    mock.assert_async().await;
+}
+
+#[tokio::test]
+async fn send_omits_auth_without_a_key_and_lets_explicit_headers_win() {
+    let mut server = mockito::Server::new_async().await;
+    let url: reqwest::Url = format!("{}/v1/chat/completions", server.url())
+        .parse()
+        .unwrap();
+
+    let local_config = ChatCompletionsConfig::new(url.clone(), "local-model");
+    let local_service = ChatCompletionsService::new(local_config);
+    let body = local_service.request_body(&sample_request());
+    let no_auth = server
+        .mock("POST", "/v1/chat/completions")
+        .match_header("authorization", mockito::Matcher::Missing)
+        .with_status(200)
+        .with_body("{}")
+        .create_async()
+        .await;
+    local_service.send(&body).await.unwrap();
+    no_auth.assert_async().await;
+
+    let mut override_config = ChatCompletionsConfig::new(url, "custom-model");
+    override_config.api_key = Some("api-secret".to_owned());
+    override_config.extra_headers.insert(
+        reqwest::header::AUTHORIZATION,
+        HeaderValue::from_static("Bearer explicit-secret"),
+    );
+    let override_service = ChatCompletionsService::new(override_config);
+    let explicit_auth = server
+        .mock("POST", "/v1/chat/completions")
+        .match_header("authorization", "Bearer explicit-secret")
+        .with_status(200)
+        .with_body("{}")
+        .create_async()
+        .await;
+    override_service
+        .send(&override_service.request_body(&sample_request()))
+        .await
+        .unwrap();
+    explicit_auth.assert_async().await;
+}

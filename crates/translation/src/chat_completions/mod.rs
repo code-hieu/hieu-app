@@ -98,6 +98,22 @@ impl ChatCompletionsService {
             temperature: self.config.temperature,
         }
     }
+
+    async fn send(&self, body: &ChatCompletionsBody) -> Result<reqwest::Response, reqwest::Error> {
+        let mut builder = self.client.post(self.config.endpoint.clone()).json(body);
+        if let Some(api_key) = self.config.api_key.as_deref()
+            && !self
+                .config
+                .extra_headers
+                .contains_key(reqwest::header::AUTHORIZATION)
+        {
+            builder = builder.bearer_auth(api_key);
+        }
+        builder
+            .headers(self.config.extra_headers.clone())
+            .send()
+            .await
+    }
 }
 
 impl TranslationService for ChatCompletionsService {
@@ -111,9 +127,9 @@ impl TranslationService for ChatCompletionsService {
 
     fn translate<'a>(&'a self, request: &'a TranslationRequest) -> TranslationFuture<'a> {
         Box::pin(async move {
-            let _ = &self.client;
-            let _ = self.request_body(request);
-            todo!("chat completions translation is not implemented yet")
+            let body = self.request_body(request);
+            let _response = self.send(&body).await;
+            todo!("chat completions response handling is not implemented yet")
         })
     }
 }
