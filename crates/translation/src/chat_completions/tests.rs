@@ -5,7 +5,7 @@ use serde_json::json;
 
 use crate::{TranslationError, TranslationRequest, TranslationResponse, TranslationService};
 
-use super::{ChatCompletionsConfig, ChatCompletionsService};
+use super::{ChatCompletionsConfig, ChatCompletionsService, parse_retry_after};
 
 fn endpoint() -> reqwest::Url {
     "https://api.openai.com/v1/chat/completions"
@@ -293,6 +293,32 @@ async fn rate_limits_use_the_retry_after_header_when_present() {
         error_for(429, &[("retry-after", "not seconds")], "").await,
         TranslationError::RateLimited { retry_after: None }
     );
+}
+
+#[tokio::test]
+async fn rate_limits_accept_http_date_retry_after_values() {
+    let now = std::time::SystemTime::UNIX_EPOCH + Duration::from_secs(1_700_000_000);
+    let future = now + Duration::from_secs(12);
+    let header = httpdate::fmt_http_date(future);
+    assert_eq!(
+        parse_retry_after(&header, now),
+        Some(Duration::from_secs(12))
+    );
+    assert_eq!(
+        parse_retry_after(&httpdate::fmt_http_date(now - Duration::from_secs(5)), now),
+        Some(Duration::ZERO)
+    );
+    assert_eq!(parse_retry_after("invalid", now), None);
+
+    let live_header =
+        httpdate::fmt_http_date(std::time::SystemTime::now() + Duration::from_secs(10));
+    let error = error_for(429, &[("retry-after", &live_header)], "").await;
+    assert!(matches!(
+        error,
+        TranslationError::RateLimited {
+            retry_after: Some(delay),
+        } if delay >= Duration::from_secs(9) && delay <= Duration::from_secs(10)
+    ));
 }
 
 #[tokio::test]
