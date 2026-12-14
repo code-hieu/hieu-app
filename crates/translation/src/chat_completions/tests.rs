@@ -433,3 +433,52 @@ async fn content_filters_and_refusals_map_to_blocked() {
         assert_eq!(parse_for(body).await, Err(TranslationError::Blocked));
     }
 }
+
+#[tokio::test]
+async fn strips_a_markdown_fence_around_the_translated_json() {
+    for content in [
+        "```json\n{\"translation\":\"joli\"}\n```",
+        "```\n{\"translation\":\"joli\"}\n```",
+        "  ```JSON\n  {\"translation\":\"joli\"}\n  ```  ",
+        "```json {\"translation\":\"joli\"}```",
+        "```{\"translation\":\"joli\"}```",
+        "  ``` {\"translation\":\"joli\"} ```  ",
+        "```json {\n  \"translation\": \"joli\"\n}```",
+        "``` {\n  \"translation\": \"joli\"\n}```",
+        "```{\n  \"translation\": \"joli\"\n}```",
+        "```json{\"translation\":\"joli\"}```",
+        "```{\"translation\": \"joli\"}```",
+        "{\"translation\": \"joli\"}",
+    ] {
+        let body = json!({
+            "choices": [{
+                "message": {"content": content},
+                "finish_reason": "stop",
+            }],
+        });
+        let response = parse_for(&body.to_string()).await.unwrap();
+        assert_eq!(response.translation, "joli", "content: {content:?}");
+    }
+}
+
+#[tokio::test]
+async fn malformed_or_unclosed_fences_are_invalid_responses() {
+    for content in [
+        "```json\n{\"translation\":\"joli\"}",
+        "```json\nnot json\n```",
+        "```",
+        "{\"translation\":\"joli\"}\n```",
+    ] {
+        let body = json!({
+            "choices": [{
+                "message": {"content": content},
+                "finish_reason": "stop",
+            }],
+        });
+        assert_eq!(
+            parse_for(&body.to_string()).await,
+            Err(TranslationError::InvalidResponse),
+            "content: {content:?}",
+        );
+    }
+}
