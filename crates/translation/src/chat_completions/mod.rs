@@ -200,7 +200,12 @@ impl ChatCompletionsService {
             .content
             .ok_or(TranslationError::InvalidResponse)?;
         let content = strip_markdown_fence(&content);
-        serde_json::from_str(content).map_err(|_| TranslationError::InvalidResponse)
+        let response: TranslationResponse =
+            serde_json::from_str(content).map_err(|_| TranslationError::InvalidResponse)?;
+        if response.translation.trim().is_empty() {
+            return Err(TranslationError::InvalidResponse);
+        }
+        Ok(response)
     }
 }
 

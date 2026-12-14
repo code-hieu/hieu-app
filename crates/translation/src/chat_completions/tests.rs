@@ -491,6 +491,23 @@ async fn strips_a_markdown_fence_around_the_translated_json() {
 }
 
 #[tokio::test]
+async fn empty_translations_are_invalid_responses() {
+    for translation in ["", "   ", "\n\t"] {
+        let body = json!({
+            "choices": [{
+                "message": {"content": json!({"translation": translation}).to_string()},
+                "finish_reason": "stop",
+            }],
+        });
+        assert_eq!(
+            parse_for(&body.to_string()).await,
+            Err(TranslationError::InvalidResponse),
+            "translation: {translation:?}",
+        );
+    }
+}
+
+#[tokio::test]
 async fn malformed_or_unclosed_fences_are_invalid_responses() {
     for content in [
         "```json\n{\"translation\":\"joli\"}",
