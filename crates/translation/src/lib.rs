@@ -8,8 +8,10 @@ use tokio::time::timeout;
 mod tests;
 
 mod error;
+mod prompt;
 
 pub use error::{InvalidLanguagePair, TranslationError};
+pub use prompt::{PROMPT_VERSION, Prompt};
 
 mod language_tag {
     use document::LanguageTag;
@@ -87,10 +89,6 @@ impl TranslationRequest {
 
     pub fn after(&self) -> &str {
         &self.after
-    }
-
-    pub fn as_prompt(&self) -> String {
-        todo!()
     }
 }
 
