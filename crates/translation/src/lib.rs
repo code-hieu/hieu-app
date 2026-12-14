@@ -10,10 +10,12 @@ mod tests;
 mod chat_completions;
 mod error;
 mod prompt;
+mod retry;
 
 pub use chat_completions::{ChatCompletionsConfig, ChatCompletionsService};
 pub use error::{InvalidLanguagePair, TranslationError};
 pub use prompt::{PROMPT_VERSION, Prompt};
+pub use retry::{RetryConfig, RetryingService};
 
 mod language_tag {
     use document::LanguageTag;
