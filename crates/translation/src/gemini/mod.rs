@@ -4,7 +4,10 @@ use reqwest::header::HeaderMap;
 use serde::{Deserialize, Serialize};
 
 use crate::endpoint::EndpointTemplate;
-use crate::http::{map_reqwest_error, provider_error_message, retry_after};
+use crate::http::{
+    decode_provider_message, fallback_provider_message, map_reqwest_error, read_error_body,
+    retry_after, sensitive_values,
+};
 use crate::response::parse_translation_json;
 use crate::{
     REQUEST_TIMEOUT, TranslationError, TranslationFuture, TranslationRequest, TranslationResponse,
@@ -74,6 +77,10 @@ impl GeminiConfig {
 
     pub fn extra_headers(&self) -> &HeaderMap {
         &self.extra_headers
+    }
+
+    pub(crate) fn sensitive_values(&self) -> Vec<&str> {
+        sensitive_values(self.api_key.as_deref(), &self.extra_headers)
     }
 
     pub fn max_output_tokens(&self) -> Option<u32> {
@@ -181,7 +188,6 @@ struct GeminiErrorDetails {
     message: Option<String>,
 }
 
-#[allow(dead_code)] // Used once adapters attach provider messages on all error paths.
 fn decode_gemini_error(body: &str) -> Option<String> {
     let envelope: GeminiErrorEnvelope = serde_json::from_str(body).ok()?;
     envelope.error?.message
@@ -254,21 +260,29 @@ impl GeminiService {
             return Ok(response);
         }
 
-        let error = match status.as_u16() {
-            401 | 403 => TranslationError::Authentication { message: None },
-            400 | 404 | 422 => TranslationError::Rejected { message: None },
+        let retry_after = retry_after(&response);
+        let body = read_error_body(response).await;
+        let secrets = self.config.sensitive_values();
+        let message = decode_provider_message(
+            &body.body,
+            body.content_type.as_deref(),
+            decode_gemini_error(&body.body),
+            &secrets,
+        );
+        let error = match body.status.as_u16() {
+            401 | 403 => TranslationError::Authentication { message },
+            400 | 404 | 422 => TranslationError::Rejected { message },
             429 => TranslationError::RateLimited {
-                retry_after: retry_after(&response),
-                message: None,
+                retry_after,
+                message,
             },
             500..=599 => TranslationError::Unavailable {
-                retry_after: retry_after(&response),
-                message: None,
+                retry_after,
+                message,
             },
-            _ => {
-                let body = response.text().await.unwrap_or_default();
-                TranslationError::Provider(provider_error_message(status, &body))
-            }
+            _ => TranslationError::Provider(
+                message.unwrap_or_else(|| fallback_provider_message(body.status)),
+            ),
         };
         Err(error)
     }

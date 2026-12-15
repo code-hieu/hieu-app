@@ -12,7 +12,6 @@ mod tests;
 
 const MAX_ERROR_BODY_BYTES: usize = 64 * 1024;
 
-#[allow(dead_code)] // Used once adapters read error bodies for all statuses.
 pub(crate) struct ErrorResponseBody {
     pub(crate) status: StatusCode,
     pub(crate) content_type: Option<String>,
@@ -45,7 +44,6 @@ pub(crate) fn parse_retry_after(value: &str, now: SystemTime) -> Option<Duration
 }
 
 /// Reads a bounded error response body without consuming unbounded data.
-#[allow(dead_code)] // Used once adapters read error bodies for all statuses.
 pub(crate) async fn read_error_body(mut response: reqwest::Response) -> ErrorResponseBody {
     let status = response.status();
     let content_type = response
@@ -133,8 +131,28 @@ pub(crate) fn decode_provider_message(
     (!message.as_str().is_empty()).then_some(message)
 }
 
-/// Compatibility helper for statuses without typed provider decoding yet.
-pub(crate) fn provider_error_message(status: StatusCode, body: &str) -> ProviderMessage {
-    decode_provider_message(body, None, None, &[])
-        .unwrap_or_else(|| ProviderMessage::sanitize(&format!("HTTP {}", status.as_u16()), &[]))
+/// Returns the fallback message for an unclassified unsuccessful response.
+pub(crate) fn fallback_provider_message(status: StatusCode) -> ProviderMessage {
+    ProviderMessage::sanitize(&format!("HTTP {}", status.as_u16()), &[])
+}
+
+/// Collects configured values that must be redacted from provider messages.
+pub(crate) fn sensitive_values<'a>(
+    api_key: Option<&'a str>,
+    extra_headers: &'a reqwest::header::HeaderMap,
+) -> Vec<&'a str> {
+    let mut values = Vec::new();
+    if let Some(api_key) = api_key {
+        values.push(api_key);
+    }
+    for (name, value) in extra_headers {
+        let name = name.as_str();
+        let sensitive = ["auth", "key", "token", "secret", "credential"]
+            .iter()
+            .any(|part| name.contains(part));
+        if sensitive && let Ok(value) = value.to_str() {
+            values.push(value);
+        }
+    }
+    values
 }
