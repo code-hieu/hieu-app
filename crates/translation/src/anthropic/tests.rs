@@ -276,6 +276,21 @@ async fn authentication_and_rejected_statuses_map_to_their_errors() {
 }
 
 #[tokio::test]
+async fn rejected_status_preserves_billing_error_message() {
+    let error = error_for(
+        400,
+        &[],
+        r#"{"type":"error","error":{"type":"invalid_request_error","message":"Your credit balance is too low to access the Anthropic API"},"request_id":"req_billing"}"#,
+    )
+    .await;
+    assert!(matches!(error, TranslationError::Rejected { .. }));
+    assert_eq!(
+        error.message(),
+        Some("Your credit balance is too low to access the Anthropic API")
+    );
+}
+
+#[tokio::test]
 async fn rate_limits_use_the_retry_after_header_when_present() {
     assert_eq!(
         error_for(429, &[("retry-after", "7")], "").await,

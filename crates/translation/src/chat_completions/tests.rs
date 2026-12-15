@@ -299,6 +299,21 @@ async fn authentication_and_rejected_statuses_map_to_their_errors() {
 }
 
 #[tokio::test]
+async fn rejected_status_preserves_configuration_error_message() {
+    let error = error_for(
+        400,
+        &[],
+        r#"{"error":{"message":"The model `missing-model` does not exist","type":"invalid_request_error","param":null,"code":"model_not_found"}}"#,
+    )
+    .await;
+    assert!(matches!(error, TranslationError::Rejected { .. }));
+    assert_eq!(
+        error.message(),
+        Some("The model `missing-model` does not exist")
+    );
+}
+
+#[tokio::test]
 async fn rate_limits_use_the_retry_after_header_when_present() {
     assert_eq!(
         error_for(429, &[("retry-after", "7")], "").await,

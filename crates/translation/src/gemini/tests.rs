@@ -289,6 +289,21 @@ async fn authentication_and_rejected_statuses_map_to_their_errors() {
 }
 
 #[tokio::test]
+async fn rejected_status_preserves_configuration_error_message() {
+    let error = error_for(
+        400,
+        &[],
+        r#"{"error":{"code":400,"message":"API key not valid. Please pass a valid API key.","status":"INVALID_ARGUMENT","details":[]}}"#,
+    )
+    .await;
+    assert!(matches!(error, TranslationError::Rejected { .. }));
+    assert_eq!(
+        error.message(),
+        Some("API key not valid. Please pass a valid API key.")
+    );
+}
+
+#[tokio::test]
 async fn rate_limits_and_server_errors_preserve_retry_after() {
     assert_eq!(
         error_for(429, &[("retry-after", "7")], "").await,
