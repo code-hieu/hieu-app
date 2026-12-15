@@ -11,6 +11,7 @@ mod anthropic;
 mod chat_completions;
 mod endpoint;
 mod error;
+mod gemini;
 mod http;
 mod prompt;
 mod response;
