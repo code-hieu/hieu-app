@@ -167,4 +167,42 @@ proptest! {
             ),
         }
     }
+
+    #[test]
+    fn only_plausible_labels_are_stripped(
+        prefix in prop_oneof![
+            arbitrary_content(),
+            proptest::sample::select(vec![
+                "json", "JSON", "json5", "foo-bar", "text_1", "json+ld",
+                "123", "bad!label", "{\"x\":",
+            ])
+            .prop_map(str::to_owned),
+        ],
+        tail in any::<String>(),
+    ) {
+        fn plausible_label(label: &str) -> bool {
+            label.starts_with(|character: char| character.is_ascii_alphabetic())
+                && label.chars().all(|character| {
+                    character.is_ascii_alphanumeric()
+                        || matches!(character, '-' | '_' | '+')
+                })
+        }
+
+        let translation = format!("x{tail}");
+        let json = json!({"translation": translation}).to_string();
+        let content = format!("```{prefix} {json}\n```");
+        let trimmed = prefix.trim();
+        let expected_ok = trimmed.is_empty() || plausible_label(trimmed);
+
+        match parse_translation_json(&content) {
+            Ok(response) => {
+                prop_assert!(expected_ok, "accepted malformed label {:?}", prefix);
+                prop_assert_eq!(response.translation, translation);
+            }
+            Err(error) => {
+                prop_assert_eq!(error, TranslationError::InvalidResponse);
+                prop_assert!(!expected_ok, "rejected plausible label {:?}", prefix);
+            }
+        }
+    }
 }
