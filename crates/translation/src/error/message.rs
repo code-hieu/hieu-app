@@ -2,6 +2,9 @@ use std::fmt;
 
 use icu_properties::{CodePointMapData, props::GeneralCategory};
 
+#[cfg(test)]
+mod tests;
+
 const MAX_PROVIDER_MESSAGE_CHARS: usize = 200;
 const COMMON_SECRET_MARKERS: &[&str] = &[
     "Bearer ", "bearer ", "Basic ", "basic ", "AKIA", "ASIA", "sk-", "AIza",
