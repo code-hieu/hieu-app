@@ -7,6 +7,7 @@ use tokio::time::timeout;
 #[cfg(test)]
 mod tests;
 
+mod anthropic;
 mod chat_completions;
 mod error;
 mod http;
