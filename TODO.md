@@ -8,10 +8,11 @@
 
 ## Translation
 
-- [ ] Preserve sanitized provider error messages across all providers, attaching
-      them to the relevant `TranslationError` variants so users can see issues
-      such as billing or configuration problems. Sanitize centrally by extracting
-      structured provider messages, stripping control characters, truncating by
-      character count, redacting configured secrets, and never logging raw bodies.
+- [ ] Preserve provider refusal messages on `TranslationError::Blocked` where
+      providers supply free-text explanations (Chat Completions
+      `message.refusal`, Gemini `promptFeedback.blockReasonMessage` and
+      candidate `finishMessage`). Keep Anthropic message-less unless a
+      dedicated refusal-text field exists, and decide whether to fall back to
+      sanitized reason codes.
 - [ ] Parse Gemini quota/rate-limit `RetryInfo.retryDelay` from
       `error.details` in addition to HTTP `Retry-After`.
