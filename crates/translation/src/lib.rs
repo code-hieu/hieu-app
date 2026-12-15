@@ -9,7 +9,9 @@ mod tests;
 
 mod chat_completions;
 mod error;
+mod http;
 mod prompt;
+mod response;
 mod retry;
 
 pub use chat_completions::{ChatCompletionsConfig, ChatCompletionsService};

@@ -5,7 +5,7 @@ use serde_json::json;
 
 use crate::{TranslationError, TranslationRequest, TranslationResponse, TranslationService};
 
-use super::{ChatCompletionsConfig, ChatCompletionsService, parse_retry_after};
+use super::{ChatCompletionsConfig, ChatCompletionsService};
 
 fn endpoint() -> reqwest::Url {
     "https://api.openai.com/v1/chat/completions"
@@ -296,20 +296,7 @@ async fn rate_limits_use_the_retry_after_header_when_present() {
 }
 
 #[tokio::test]
-async fn rate_limits_accept_http_date_retry_after_values() {
-    let now = std::time::SystemTime::UNIX_EPOCH + Duration::from_secs(1_700_000_000);
-    let future = now + Duration::from_secs(12);
-    let header = httpdate::fmt_http_date(future);
-    assert_eq!(
-        parse_retry_after(&header, now),
-        Some(Duration::from_secs(12))
-    );
-    assert_eq!(
-        parse_retry_after(&httpdate::fmt_http_date(now - Duration::from_secs(5)), now),
-        Some(Duration::ZERO)
-    );
-    assert_eq!(parse_retry_after("invalid", now), None);
-
+async fn rate_limits_accept_http_date_retry_after_headers() {
     let live_header =
         httpdate::fmt_http_date(std::time::SystemTime::now() + Duration::from_secs(10));
     let error = error_for(429, &[("retry-after", &live_header)], "").await;
@@ -486,71 +473,5 @@ async fn content_filters_and_refusals_map_to_blocked() {
         r#"{"choices":[{"message":{"content":null,"refusal":"I can't help with that."},"finish_reason":"stop"}]}"#,
     ] {
         assert_eq!(parse_for(body).await, Err(TranslationError::Blocked));
-    }
-}
-
-#[tokio::test]
-async fn strips_a_markdown_fence_around_the_translated_json() {
-    for content in [
-        "```json\n{\"translation\":\"joli\"}\n```",
-        "```\n{\"translation\":\"joli\"}\n```",
-        "  ```JSON\n  {\"translation\":\"joli\"}\n  ```  ",
-        "```json {\"translation\":\"joli\"}```",
-        "```{\"translation\":\"joli\"}```",
-        "  ``` {\"translation\":\"joli\"} ```  ",
-        "```json {\n  \"translation\": \"joli\"\n}```",
-        "``` {\n  \"translation\": \"joli\"\n}```",
-        "```{\n  \"translation\": \"joli\"\n}```",
-        "```json{\"translation\":\"joli\"}```",
-        "```{\"translation\": \"joli\"}```",
-        "{\"translation\": \"joli\"}",
-    ] {
-        let body = json!({
-            "choices": [{
-                "message": {"content": content},
-                "finish_reason": "stop",
-            }],
-        });
-        let response = parse_for(&body.to_string()).await.unwrap();
-        assert_eq!(response.translation, "joli", "content: {content:?}");
-    }
-}
-
-#[tokio::test]
-async fn empty_translations_are_invalid_responses() {
-    for translation in ["", "   ", "\n\t"] {
-        let body = json!({
-            "choices": [{
-                "message": {"content": json!({"translation": translation}).to_string()},
-                "finish_reason": "stop",
-            }],
-        });
-        assert_eq!(
-            parse_for(&body.to_string()).await,
-            Err(TranslationError::InvalidResponse),
-            "translation: {translation:?}",
-        );
-    }
-}
-
-#[tokio::test]
-async fn malformed_or_unclosed_fences_are_invalid_responses() {
-    for content in [
-        "```json\n{\"translation\":\"joli\"}",
-        "```json\nnot json\n```",
-        "```",
-        "{\"translation\":\"joli\"}\n```",
-    ] {
-        let body = json!({
-            "choices": [{
-                "message": {"content": content},
-                "finish_reason": "stop",
-            }],
-        });
-        assert_eq!(
-            parse_for(&body.to_string()).await,
-            Err(TranslationError::InvalidResponse),
-            "content: {content:?}",
-        );
     }
 }
