@@ -104,4 +104,29 @@ proptest! {
             prop_assert_eq!(strip_markdown_fence(&content), trimmed);
         }
     }
+
+    #[test]
+    fn one_sided_and_malformed_fences_are_invalid_responses(
+        tail in any::<String>(),
+        kind in 0usize..8,
+    ) {
+        let translation = format!("x{tail}");
+        let json = json!({"translation": translation}).to_string();
+        let content = match kind {
+            0 => format!("```json\n{json}"),
+            1 => format!("```\n{json}"),
+            2 => format!("{json}\n```"),
+            3 => format!("``{json}``"),
+            4 => format!("```json\n{json}\n``"),
+            5 => format!("```123\n{json}\n```"),
+            6 => format!("```bad!label\n{json}\n```"),
+            _ => format!("```{{not a label}}\n{json}\n```"),
+        };
+
+        prop_assert_eq!(
+            parse_translation_json(&content),
+            Err(TranslationError::InvalidResponse),
+            "content: {:?}", content,
+        );
+    }
 }
