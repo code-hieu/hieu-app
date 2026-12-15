@@ -32,8 +32,8 @@ pub(crate) fn parse_retry_after(value: &str, now: SystemTime) -> Option<Duration
     Some(date.duration_since(now).unwrap_or(Duration::ZERO))
 }
 
-/// Extracts and truncates a provider message without leaking request data.
-pub(crate) fn provider_message(status: StatusCode, body: &str) -> String {
+/// Extracts and truncates an error message from a provider error response body.
+pub(crate) fn provider_error_message(status: StatusCode, body: &str) -> String {
     let message = serde_json::from_str::<serde_json::Value>(body)
         .ok()
         .and_then(|value| {

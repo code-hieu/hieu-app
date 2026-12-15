@@ -3,7 +3,7 @@ use std::fmt;
 use reqwest::{Url, header::HeaderMap};
 use serde::{Deserialize, Serialize};
 
-use crate::http::{map_reqwest_error, provider_message, retry_after};
+use crate::http::{map_reqwest_error, provider_error_message, retry_after};
 use crate::response::parse_translation_json;
 use crate::{
     REQUEST_TIMEOUT, TranslationError, TranslationFuture, TranslationRequest, TranslationResponse,
@@ -167,7 +167,7 @@ impl ChatCompletionsService {
             },
             _ => {
                 let body = response.text().await.unwrap_or_default();
-                TranslationError::Provider(provider_message(status, &body))
+                TranslationError::Provider(provider_error_message(status, &body))
             }
         };
         Err(error)
