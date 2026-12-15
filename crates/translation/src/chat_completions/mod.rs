@@ -1,8 +1,9 @@
 use std::fmt;
 
-use reqwest::{Url, header::HeaderMap};
+use reqwest::header::HeaderMap;
 use serde::{Deserialize, Serialize};
 
+use crate::endpoint::EndpointTemplate;
 use crate::http::{map_reqwest_error, provider_error_message, retry_after};
 use crate::response::parse_translation_json;
 use crate::{
@@ -16,20 +17,15 @@ mod tests;
 /// Configuration for an OpenAI-compatible chat-completions endpoint.
 #[derive(Clone)]
 pub struct ChatCompletionsConfig {
-    /// Full endpoint URL, including `/chat/completions`.
-    pub endpoint: Url,
-    /// Model identifier understood by the endpoint.
-    pub model: String,
-    /// Optional bearer token. `None` sends no `Authorization` header.
-    pub api_key: Option<String>,
-    /// Additional headers merged into every request.
-    pub extra_headers: HeaderMap,
-    /// Sampling temperature. `None` omits the field from the request.
-    pub temperature: Option<f32>,
+    endpoint: EndpointTemplate,
+    model: String,
+    api_key: Option<String>,
+    extra_headers: HeaderMap,
+    temperature: Option<f32>,
 }
 
 impl ChatCompletionsConfig {
-    pub fn new(endpoint: Url, model: impl Into<String>) -> Self {
+    pub fn new(endpoint: EndpointTemplate, model: impl Into<String>) -> Self {
         Self {
             endpoint,
             model: model.into(),
@@ -37,6 +33,42 @@ impl ChatCompletionsConfig {
             extra_headers: HeaderMap::new(),
             temperature: Some(0.0),
         }
+    }
+
+    pub fn with_api_key(mut self, api_key: impl Into<String>) -> Self {
+        self.api_key = Some(api_key.into());
+        self
+    }
+
+    pub fn with_extra_headers(mut self, extra_headers: HeaderMap) -> Self {
+        self.extra_headers = extra_headers;
+        self
+    }
+
+    pub fn with_temperature(mut self, temperature: f32) -> Self {
+        self.temperature = Some(temperature);
+        self
+    }
+
+    pub fn without_temperature(mut self) -> Self {
+        self.temperature = None;
+        self
+    }
+
+    pub fn endpoint(&self) -> &EndpointTemplate {
+        &self.endpoint
+    }
+
+    pub fn model(&self) -> &str {
+        &self.model
+    }
+
+    pub fn extra_headers(&self) -> &HeaderMap {
+        &self.extra_headers
+    }
+
+    pub fn temperature(&self) -> Option<f32> {
+        self.temperature
     }
 }
 
@@ -131,7 +163,8 @@ impl ChatCompletionsService {
         &self,
         body: &ChatCompletionsBody,
     ) -> Result<reqwest::Response, TranslationError> {
-        let mut builder = self.client.post(self.config.endpoint.clone()).json(body);
+        let endpoint = self.config.endpoint.resolve(&self.config.model);
+        let mut builder = self.client.post(endpoint).json(body);
         if let Some(api_key) = self.config.api_key.as_deref()
             && !self
                 .config

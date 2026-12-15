@@ -2,8 +2,8 @@ use std::env;
 
 use document::{Document, LanguageTag, TextOffset, TxtDocument};
 use translation::{
-    ChatCompletionsConfig, ChatCompletionsService, DeadlineService, TranslationRequest,
-    TranslationService,
+    ChatCompletionsConfig, ChatCompletionsService, DeadlineService, EndpointTemplate,
+    TranslationRequest, TranslationService,
 };
 
 fn nonempty_env(name: &str) -> Option<String> {
@@ -48,13 +48,15 @@ async fn translates_a_short_phrase_against_a_live_provider() {
          (optionally CHAT_COMPLETIONS_URL and CHAT_COMPLETIONS_MODEL)"
     );
 
-    let endpoint = configured_url
-        .unwrap_or_else(|| "https://api.openai.com/v1/chat/completions".to_owned())
-        .parse()
-        .expect("CHAT_COMPLETIONS_URL must be a valid URL");
+    let endpoint = EndpointTemplate::parse(
+        &configured_url.unwrap_or_else(|| "https://api.openai.com/v1/chat/completions".to_owned()),
+    )
+    .expect("CHAT_COMPLETIONS_URL must be a valid endpoint template");
     let model = nonempty_env("CHAT_COMPLETIONS_MODEL").unwrap_or_else(|| "gpt-4o-mini".to_owned());
     let mut config = ChatCompletionsConfig::new(endpoint, model);
-    config.api_key = api_key;
+    if let Some(api_key) = api_key {
+        config = config.with_api_key(api_key);
+    }
 
     let service = DeadlineService::new(ChatCompletionsService::new(config));
     let request = selection_request();

@@ -3,14 +3,18 @@ use std::time::Duration;
 use reqwest::header::{HeaderMap, HeaderValue};
 use serde_json::json;
 
-use crate::{TranslationError, TranslationRequest, TranslationResponse, TranslationService};
+use crate::{
+    EndpointTemplate, TranslationError, TranslationRequest, TranslationResponse, TranslationService,
+};
 
 use super::{ChatCompletionsConfig, ChatCompletionsService};
 
-fn endpoint() -> reqwest::Url {
-    "https://api.openai.com/v1/chat/completions"
-        .parse()
-        .unwrap()
+fn endpoint() -> EndpointTemplate {
+    EndpointTemplate::parse("https://api.openai.com/v1/chat/completions").unwrap()
+}
+
+fn mock_endpoint(server: &mockito::Server) -> EndpointTemplate {
+    EndpointTemplate::parse(&format!("{}/v1/chat/completions", server.url())).unwrap()
 }
 
 fn sample_request() -> TranslationRequest {
@@ -28,24 +32,21 @@ fn sample_request() -> TranslationRequest {
 fn new_sets_local_friendly_defaults() {
     let config = ChatCompletionsConfig::new(endpoint(), "gpt-4o-mini");
 
-    assert_eq!(config.endpoint, endpoint());
-    assert_eq!(config.model, "gpt-4o-mini");
+    assert_eq!(config.endpoint(), &endpoint());
+    assert_eq!(config.model(), "gpt-4o-mini");
     assert_eq!(config.api_key, None);
-    assert!(config.extra_headers.is_empty());
-    assert_eq!(config.temperature, Some(0.0));
+    assert!(config.extra_headers().is_empty());
+    assert_eq!(config.temperature(), Some(0.0));
 }
 
 #[test]
 fn debug_redacts_secrets_and_header_values() {
     let mut extra_headers = HeaderMap::new();
     extra_headers.insert("x-secret-header", HeaderValue::from_static("header-secret"));
-    let config = ChatCompletionsConfig {
-        endpoint: endpoint(),
-        model: "model".to_owned(),
-        api_key: Some("api-secret".to_owned()),
-        extra_headers,
-        temperature: Some(0.2),
-    };
+    let config = ChatCompletionsConfig::new(endpoint(), "model")
+        .with_api_key("api-secret")
+        .with_extra_headers(extra_headers)
+        .with_temperature(0.2);
 
     let debug = format!("{config:?}");
 
@@ -74,7 +75,7 @@ fn service_reports_provider_and_configured_model() {
 
     assert_eq!(service.provider(), "openai-chat-completions");
     assert_eq!(service.model(), "custom-model");
-    assert_eq!(service.config().endpoint, endpoint());
+    assert_eq!(service.config().endpoint(), &endpoint());
 }
 
 #[test]
@@ -88,8 +89,7 @@ fn service_metadata_is_available_through_dynamic_dispatch() {
 
 #[test]
 fn request_body_contains_model_messages_and_temperature() {
-    let mut config = ChatCompletionsConfig::new(endpoint(), "custom-model");
-    config.temperature = Some(0.25);
+    let config = ChatCompletionsConfig::new(endpoint(), "custom-model").with_temperature(0.25);
     let service = ChatCompletionsService::new(config);
     let request = sample_request();
     let prompt = request.to_prompt();
@@ -110,8 +110,7 @@ fn request_body_contains_model_messages_and_temperature() {
 
 #[test]
 fn request_body_omits_temperature_when_not_configured() {
-    let mut config = ChatCompletionsConfig::new(endpoint(), "custom-model");
-    config.temperature = None;
+    let config = ChatCompletionsConfig::new(endpoint(), "custom-model").without_temperature();
     let service = ChatCompletionsService::new(config);
     let body = service.request_body(&sample_request());
 
@@ -124,14 +123,11 @@ fn request_body_omits_temperature_when_not_configured() {
 #[tokio::test]
 async fn send_posts_json_with_auth_and_extra_headers() {
     let mut server = mockito::Server::new_async().await;
-    let url = format!("{}/v1/chat/completions", server.url())
-        .parse()
-        .unwrap();
-    let mut config = ChatCompletionsConfig::new(url, "custom-model");
-    config.api_key = Some("api-secret".to_owned());
-    config
-        .extra_headers
-        .insert("x-extra", HeaderValue::from_static("extra-value"));
+    let mut extra_headers = HeaderMap::new();
+    extra_headers.insert("x-extra", HeaderValue::from_static("extra-value"));
+    let config = ChatCompletionsConfig::new(mock_endpoint(&server), "custom-model")
+        .with_api_key("api-secret")
+        .with_extra_headers(extra_headers);
     let service = ChatCompletionsService::new(config);
     let body = service.request_body(&sample_request());
 
@@ -159,9 +155,7 @@ async fn send_posts_json_with_auth_and_extra_headers() {
 #[tokio::test]
 async fn send_omits_auth_without_a_key_and_lets_explicit_headers_win() {
     let mut server = mockito::Server::new_async().await;
-    let url: reqwest::Url = format!("{}/v1/chat/completions", server.url())
-        .parse()
-        .unwrap();
+    let url = mock_endpoint(&server);
 
     let local_config = ChatCompletionsConfig::new(url.clone(), "local-model");
     let local_service = ChatCompletionsService::new(local_config);
@@ -176,12 +170,14 @@ async fn send_omits_auth_without_a_key_and_lets_explicit_headers_win() {
     local_service.send(&body).await.unwrap();
     no_auth.assert_async().await;
 
-    let mut override_config = ChatCompletionsConfig::new(url, "custom-model");
-    override_config.api_key = Some("api-secret".to_owned());
-    override_config.extra_headers.insert(
+    let mut extra_headers = HeaderMap::new();
+    extra_headers.insert(
         reqwest::header::AUTHORIZATION,
         HeaderValue::from_static("Bearer explicit-secret"),
     );
+    let override_config = ChatCompletionsConfig::new(url, "custom-model")
+        .with_api_key("api-secret")
+        .with_extra_headers(extra_headers);
     let override_service = ChatCompletionsService::new(override_config);
     let explicit_auth = server
         .mock("POST", "/v1/chat/completions")
@@ -198,6 +194,30 @@ async fn send_omits_auth_without_a_key_and_lets_explicit_headers_win() {
 }
 
 #[tokio::test]
+async fn resolves_model_placeholders_in_the_endpoint_before_sending() {
+    let mut server = mockito::Server::new_async().await;
+    let url = EndpointTemplate::parse(&format!(
+        "{}/v1/models/{{model}}/chat/completions",
+        server.url()
+    ))
+    .unwrap();
+    let service = ChatCompletionsService::new(ChatCompletionsConfig::new(url, "custom-model"));
+    let body = service.request_body(&sample_request());
+    let mock = server
+        .mock("POST", "/v1/models/custom-model/chat/completions")
+        .match_body(mockito::Matcher::Json(serde_json::to_value(&body).unwrap()))
+        .with_status(200)
+        .with_body("{}")
+        .expect(1)
+        .create_async()
+        .await;
+
+    service.send(&body).await.unwrap();
+
+    mock.assert_async().await;
+}
+
+#[tokio::test]
 async fn connection_failures_map_to_network_errors() {
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let addr = listener.local_addr().unwrap();
@@ -205,9 +225,7 @@ async fn connection_failures_map_to_network_errors() {
         let (stream, _) = listener.accept().unwrap();
         drop(stream);
     });
-    let url = format!("http://{addr}/v1/chat/completions")
-        .parse()
-        .unwrap();
+    let url = EndpointTemplate::parse(&format!("http://{addr}/v1/chat/completions")).unwrap();
     let service = ChatCompletionsService::new(ChatCompletionsConfig::new(url, "custom-model"));
     let body = service.request_body(&sample_request());
 
@@ -229,9 +247,7 @@ async fn request_timeouts_map_to_timeout_errors() {
             b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\n{}",
         );
     });
-    let url = format!("http://{addr}/v1/chat/completions")
-        .parse()
-        .unwrap();
+    let url = EndpointTemplate::parse(&format!("http://{addr}/v1/chat/completions")).unwrap();
     let config = ChatCompletionsConfig::new(url, "custom-model");
     let body = ChatCompletionsService::new(config.clone()).request_body(&sample_request());
     let client = reqwest::Client::builder()
@@ -248,9 +264,7 @@ async fn request_timeouts_map_to_timeout_errors() {
 
 async fn error_for(status: usize, headers: &[(&str, &str)], body: &str) -> TranslationError {
     let mut server = mockito::Server::new_async().await;
-    let url = format!("{}/v1/chat/completions", server.url())
-        .parse()
-        .unwrap();
+    let url = mock_endpoint(&server);
     let service = ChatCompletionsService::new(ChatCompletionsConfig::new(url, "custom-model"));
     let request_body = service.request_body(&sample_request());
     let mut mock = server
@@ -364,9 +378,7 @@ async fn other_errors_use_sanitized_and_truncated_provider_messages() {
 #[tokio::test]
 async fn successful_statuses_pass_through() {
     let mut server = mockito::Server::new_async().await;
-    let url = format!("{}/v1/chat/completions", server.url())
-        .parse()
-        .unwrap();
+    let url = mock_endpoint(&server);
     let service = ChatCompletionsService::new(ChatCompletionsConfig::new(url, "custom-model"));
     let request_body = service.request_body(&sample_request());
     let mock = server
@@ -385,9 +397,7 @@ async fn successful_statuses_pass_through() {
 
 async fn parse_for(body: &str) -> Result<TranslationResponse, TranslationError> {
     let mut server = mockito::Server::new_async().await;
-    let url = format!("{}/v1/chat/completions", server.url())
-        .parse()
-        .unwrap();
+    let url = mock_endpoint(&server);
     let service = ChatCompletionsService::new(ChatCompletionsConfig::new(url, "custom-model"));
     let request_body = service.request_body(&sample_request());
     let mock = server
@@ -421,11 +431,8 @@ async fn parses_chat_completion_content_into_a_translation_response() {
 #[tokio::test]
 async fn translates_end_to_end_through_the_service() {
     let mut server = mockito::Server::new_async().await;
-    let url = format!("{}/v1/chat/completions", server.url())
-        .parse()
-        .unwrap();
-    let mut config = ChatCompletionsConfig::new(url, "custom-model");
-    config.api_key = Some("secret".to_owned());
+    let config =
+        ChatCompletionsConfig::new(mock_endpoint(&server), "custom-model").with_api_key("secret");
     let service = ChatCompletionsService::new(config);
     let mock = server
         .mock("POST", "/v1/chat/completions")
