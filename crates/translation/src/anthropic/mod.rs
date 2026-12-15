@@ -1,13 +1,19 @@
 use std::fmt;
 
 use reqwest::{Url, header::HeaderMap};
+use serde::Serialize;
 
-use crate::{REQUEST_TIMEOUT, TranslationFuture, TranslationRequest, TranslationService};
+use crate::http::map_reqwest_error;
+use crate::{
+    REQUEST_TIMEOUT, TranslationError, TranslationFuture, TranslationRequest, TranslationService,
+};
 
 #[cfg(test)]
 mod tests;
 
 const DEFAULT_ANTHROPIC_VERSION: &str = "2023-06-01";
+const API_KEY_HEADER: &str = "x-api-key";
+const ANTHROPIC_VERSION_HEADER: &str = "anthropic-version";
 
 /// Configuration for the Anthropic Messages API.
 #[derive(Clone)]
@@ -58,6 +64,22 @@ impl fmt::Debug for AnthropicConfig {
     }
 }
 
+#[derive(Serialize)]
+struct AnthropicRequestBody {
+    model: String,
+    max_tokens: u32,
+    system: String,
+    messages: Vec<AnthropicMessage>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    temperature: Option<f32>,
+}
+
+#[derive(Serialize)]
+struct AnthropicMessage {
+    role: &'static str,
+    content: String,
+}
+
 /// Service for the Anthropic Messages API.
 pub struct AnthropicService {
     client: reqwest::Client,
@@ -79,6 +101,44 @@ impl AnthropicService {
     pub fn config(&self) -> &AnthropicConfig {
         &self.config
     }
+
+    fn request_body(&self, request: &TranslationRequest) -> AnthropicRequestBody {
+        let prompt = request.to_prompt();
+        AnthropicRequestBody {
+            model: self.config.model.clone(),
+            max_tokens: self.config.max_tokens,
+            system: prompt.system.to_owned(),
+            messages: vec![AnthropicMessage {
+                role: "user",
+                content: prompt.user,
+            }],
+            temperature: self.config.temperature,
+        }
+    }
+
+    async fn send(
+        &self,
+        body: &AnthropicRequestBody,
+    ) -> Result<reqwest::Response, TranslationError> {
+        let mut builder = self.client.post(self.config.endpoint.clone()).json(body);
+        if let Some(api_key) = self.config.api_key.as_deref()
+            && !self.config.extra_headers.contains_key(API_KEY_HEADER)
+        {
+            builder = builder.header(API_KEY_HEADER, api_key);
+        }
+        if !self
+            .config
+            .extra_headers
+            .contains_key(ANTHROPIC_VERSION_HEADER)
+        {
+            builder = builder.header(ANTHROPIC_VERSION_HEADER, &self.config.anthropic_version);
+        }
+        builder
+            .headers(self.config.extra_headers.clone())
+            .send()
+            .await
+            .map_err(map_reqwest_error)
+    }
 }
 
 impl TranslationService for AnthropicService {
@@ -90,10 +150,11 @@ impl TranslationService for AnthropicService {
         &self.config.model
     }
 
-    fn translate<'a>(&'a self, _request: &'a TranslationRequest) -> TranslationFuture<'a> {
+    fn translate<'a>(&'a self, request: &'a TranslationRequest) -> TranslationFuture<'a> {
         Box::pin(async move {
-            let _ = &self.client;
-            todo!("anthropic translation is not implemented yet")
+            let body = self.request_body(request);
+            let _response = self.send(&body).await?;
+            todo!("anthropic response parsing is not implemented yet")
         })
     }
 }
