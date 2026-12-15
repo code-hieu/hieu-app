@@ -8,7 +8,7 @@ use super::{Document, LanguageIdentifier, LanguageTag, TextOffset, segment_spans
 fn segments_plaintext_into_utf8_word_and_sentence_spans() {
     let plaintext = "  Café!  Next…  ";
     let extracted = TxtDocument::new(plaintext).extract().unwrap();
-    let segmented = extracted.segment("fr-CA".parse().unwrap());
+    let segmented = extracted.segment(Some("fr-CA".parse().unwrap()));
 
     assert_eq!(
         segmented.word_boundaries(),
@@ -28,15 +28,34 @@ fn segments_plaintext_into_utf8_word_and_sentence_spans() {
 }
 
 #[test]
-fn unknown_language_matches_explicit_und_and_ignores_metadata() {
+fn metadata_language_is_used_without_an_override() {
     let text = "こんにちは世界。";
     let mut extracted = TxtDocument::new(text).extract().unwrap();
-    extracted.metadata.language = Some("fr".parse().unwrap());
-    let unknown = extracted.segment(LanguageTag::und());
+    let metadata_language: LanguageTag = "fr".parse().unwrap();
+    extracted.metadata.language = Some(metadata_language.clone());
+    let from_metadata = extracted.segment(None);
     let explicit = TxtDocument::new(text)
         .extract()
         .unwrap()
-        .segment("und".parse().unwrap());
+        .segment(Some(metadata_language));
+
+    assert_eq!(from_metadata.word_boundaries(), explicit.word_boundaries());
+    assert_eq!(
+        from_metadata.sentence_boundaries(),
+        explicit.sentence_boundaries()
+    );
+}
+
+#[test]
+fn explicit_unknown_language_overrides_metadata() {
+    let text = "こんにちは世界。";
+    let mut extracted = TxtDocument::new(text).extract().unwrap();
+    extracted.metadata.language = Some("fr".parse().unwrap());
+    let unknown = extracted.segment(Some(LanguageTag::und()));
+    let explicit = TxtDocument::new(text)
+        .extract()
+        .unwrap()
+        .segment(Some(LanguageTag::und()));
 
     assert_eq!(unknown.word_boundaries(), explicit.word_boundaries());
     assert_eq!(
@@ -46,12 +65,25 @@ fn unknown_language_matches_explicit_und_and_ignores_metadata() {
 }
 
 #[test]
+fn missing_metadata_falls_back_to_und() {
+    let text = "こんにちは世界。";
+    let from_missing = TxtDocument::new(text).extract().unwrap().segment(None);
+    let explicit = TxtDocument::new(text)
+        .extract()
+        .unwrap()
+        .segment(Some(LanguageTag::und()));
+
+    assert_eq!(from_missing.word_boundaries(), explicit.word_boundaries());
+    assert_eq!(
+        from_missing.sentence_boundaries(),
+        explicit.sentence_boundaries()
+    );
+}
+
+#[test]
 fn returns_no_spans_for_empty_or_whitespace_only_text() {
     for text in ["", " \n\t\u{a0}"] {
-        let segmented = TxtDocument::new(text)
-            .extract()
-            .unwrap()
-            .segment(LanguageTag::und());
+        let segmented = TxtDocument::new(text).extract().unwrap().segment(None);
         assert!(segmented.word_boundaries().is_empty());
         assert!(segmented.sentence_boundaries().is_empty());
     }
@@ -156,7 +188,7 @@ proptest! {
         text in unicode_text(),
         language in language_tag(),
     ) {
-        let segmented = TxtDocument::new(text.as_str()).extract().unwrap().segment(language);
+        let segmented = TxtDocument::new(text.as_str()).extract().unwrap().segment(Some(language));
 
         for (kind, spans) in [
             ("word", segmented.word_boundaries()),
@@ -184,7 +216,7 @@ proptest! {
         text in whitespace_padded_sentences(),
         language in language_tag(),
     ) {
-        let segmented = TxtDocument::new(text.as_str()).extract().unwrap().segment(language);
+        let segmented = TxtDocument::new(text.as_str()).extract().unwrap().segment(Some(language));
         let spans = segmented.sentence_boundaries();
 
         for span in spans {
@@ -202,7 +234,7 @@ proptest! {
         }
     }
 
-    /// Changing only metadata leaves both sets of spans unchanged.
+    /// An explicit language override ignores document metadata.
     #[test]
     fn segmentation_uses_the_caller_language_instead_of_metadata(
         text in unicode_text(),
@@ -210,12 +242,28 @@ proptest! {
         metadata_language in language_tag(),
     ) {
         let document = TxtDocument::new(text.as_str());
-        let original = document.extract().unwrap().segment(language.clone());
+        let original = document.extract().unwrap().segment(Some(language.clone()));
         let mut with_metadata = document.extract().unwrap();
         with_metadata.metadata.language = Some(metadata_language);
-        let with_metadata = with_metadata.segment(language);
+        let with_metadata = with_metadata.segment(Some(language));
 
         prop_assert_eq!(original.word_boundaries(), with_metadata.word_boundaries());
         prop_assert_eq!(original.sentence_boundaries(), with_metadata.sentence_boundaries());
+    }
+
+    /// With no override, segmentation uses the metadata language.
+    #[test]
+    fn segmentation_uses_metadata_when_no_override_is_given(
+        text in unicode_text(),
+        metadata_language in language_tag(),
+    ) {
+        let document = TxtDocument::new(text.as_str());
+        let explicit = document.extract().unwrap().segment(Some(metadata_language.clone()));
+        let mut with_metadata = document.extract().unwrap();
+        with_metadata.metadata.language = Some(metadata_language);
+        let from_metadata = with_metadata.segment(None);
+
+        prop_assert_eq!(explicit.word_boundaries(), from_metadata.word_boundaries());
+        prop_assert_eq!(explicit.sentence_boundaries(), from_metadata.sentence_boundaries());
     }
 }

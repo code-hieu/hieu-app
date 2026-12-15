@@ -4,6 +4,8 @@ use std::io::{Cursor, Write};
 use proptest::prelude::*;
 use zip::{CompressionMethod, ZipWriter, write::SimpleFileOptions};
 
+use crate::LanguageTag;
+
 use super::{Archive, EpubError};
 
 const CONTAINER: &str = r#"<container xmlns="urn:oasis:names:tc:opendocument:xmlns:container">
@@ -11,9 +13,14 @@ const CONTAINER: &str = r#"<container xmlns="urn:oasis:names:tc:opendocument:xml
 </container>"#;
 const SVG: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg"/>"#;
 
-/// Builds an in-memory EPUB with the supplied manifest and spine XML.
+/// Builds an in-memory EPUB with the supplied metadata, manifest, and spine XML.
 /// Writes resource entries in the given order.
-pub(in crate::epub) fn book(manifest: &str, spine: &str, entries: &[(&str, &[u8])]) -> Vec<u8> {
+pub(in crate::epub) fn book_with_metadata(
+    metadata: &str,
+    manifest: &str,
+    spine: &str,
+    entries: &[(&str, &[u8])],
+) -> Vec<u8> {
     let mut zip = ZipWriter::new(Cursor::new(Vec::new()));
     let stored = SimpleFileOptions::default().compression_method(CompressionMethod::Stored);
     let deflated = SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
@@ -25,7 +32,7 @@ pub(in crate::epub) fn book(manifest: &str, spine: &str, entries: &[(&str, &[u8]
     write!(
         zip,
         r#"<package xmlns="http://www.idpf.org/2007/opf" xmlns:dc="http://purl.org/dc/elements/1.1/">
-            <metadata><dc:title> A &amp; B </dc:title><dc:creator>An Author</dc:creator></metadata>
+            <metadata>{metadata}</metadata>
             <manifest>{manifest}</manifest><spine>{spine}</spine>
         </package>"#
     )
@@ -35,6 +42,16 @@ pub(in crate::epub) fn book(manifest: &str, spine: &str, entries: &[(&str, &[u8]
         zip.write_all(bytes).unwrap();
     }
     zip.finish().unwrap().into_inner()
+}
+
+/// Builds an in-memory EPUB with the standard test metadata.
+pub(in crate::epub) fn book(manifest: &str, spine: &str, entries: &[(&str, &[u8])]) -> Vec<u8> {
+    book_with_metadata(
+        "<dc:title> A &amp; B </dc:title><dc:creator>An Author</dc:creator>",
+        manifest,
+        spine,
+        entries,
+    )
 }
 
 pub(in crate::epub) fn spine_order_book() -> Vec<u8> {
@@ -76,6 +93,7 @@ fn reads_metadata_and_visits_only_xhtml_in_spine_order() {
     let (mut archive, metadata) = Archive::open(&bytes).unwrap();
     assert_eq!(metadata.title.as_deref(), Some("A & B"));
     assert_eq!(metadata.author.as_deref(), Some("An Author"));
+    assert_eq!(metadata.language, None);
 
     let mut visits = Vec::new();
     archive
@@ -85,6 +103,30 @@ fn reads_metadata_and_visits_only_xhtml_in_spine_order() {
         })
         .unwrap();
     assert_eq!(visits, [(0, "First".to_owned()), (2, "Notes".to_owned())]);
+}
+
+#[test]
+fn reads_epub_language_metadata_when_valid() {
+    let language = |metadata: &str| {
+        let bytes = book_with_metadata(metadata, "", "", &[]);
+        Archive::open(&bytes).unwrap().1.language
+    };
+
+    assert_eq!(
+        language("<dc:language> FR-ca </dc:language>"),
+        Some("fr-CA".parse().unwrap()),
+    );
+    assert_eq!(
+        language("<dc:language>und</dc:language>"),
+        Some(LanguageTag::und()),
+    );
+    assert_eq!(
+        language("<dc:language>not a tag</dc:language><dc:language>es</dc:language>"),
+        Some("es".parse().unwrap()),
+    );
+    assert_eq!(language(""), None);
+    assert_eq!(language("<dc:language>   </dc:language>"), None);
+    assert_eq!(language("<dc:language>not a tag</dc:language>"), None);
 }
 
 #[test]

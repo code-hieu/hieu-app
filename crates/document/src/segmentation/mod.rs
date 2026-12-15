@@ -41,11 +41,16 @@ impl<D: Document> SegmentedDocument<D> {
 }
 
 impl<D: Document> ExtractedDocument<D> {
-    /// Segments the plaintext using the caller's explicit language choice.
+    /// Segments the plaintext using the caller's language override, or the
+    /// document metadata language when no override is provided.
     ///
-    /// Use [`LanguageTag::und`] when no language is known. Document metadata
-    /// is ignored.
-    pub fn segment(self, language: LanguageTag) -> SegmentedDocument<D> {
+    /// Passing `Some` overrides metadata, including an explicit
+    /// [`LanguageTag::und`]. `None` uses the metadata language when present
+    /// and otherwise falls back to [`LanguageTag::und`].
+    pub fn segment(self, language: Option<LanguageTag>) -> SegmentedDocument<D> {
+        let language = language
+            .or_else(|| self.metadata.language.clone())
+            .unwrap_or_else(LanguageTag::und);
         let locale = language
             .0
             .parse::<Locale>()

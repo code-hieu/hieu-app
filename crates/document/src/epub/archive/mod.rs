@@ -10,6 +10,8 @@ use quick_xml::{Reader, events::Event};
 use roxmltree::{Document as XmlDocument, Node, ParsingOptions};
 use zip::ZipArchive;
 
+use crate::LanguageTag;
+
 use super::{DocumentMetadata, EpubError, XHTML_NS};
 
 #[cfg(test)]
@@ -84,10 +86,17 @@ impl<'a> Archive<'a> {
                 .find(|text| !text.is_empty())
                 .map(str::to_owned)
         };
+        let language = metadata.and_then(|metadata| {
+            metadata
+                .children()
+                .filter(|node| node.has_tag_name((DC_NS, "language")))
+                .filter_map(|node| node.text().map(str::trim))
+                .find_map(|text| text.parse::<LanguageTag>().ok())
+        });
         let metadata = DocumentMetadata {
             title: metadata_value("title"),
             author: metadata_value("creator"),
-            language: None,
+            language,
         };
 
         Ok((

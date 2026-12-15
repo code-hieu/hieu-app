@@ -18,7 +18,7 @@ fn selection_request() -> TranslationRequest {
     let document = TxtDocument::new(plaintext)
         .extract()
         .unwrap()
-        .segment("en".parse::<LanguageTag>().unwrap());
+        .segment(Some("en".parse::<LanguageTag>().unwrap()));
     let start = plaintext.find("good morning").unwrap();
     let end = start + "good morning".len();
     let selection = document

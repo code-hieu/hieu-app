@@ -2,7 +2,7 @@ use proptest::prelude::*;
 
 use crate::{LanguageTag, txt::TxtDocument};
 
-use super::archive::tests::{book, spine_order_book};
+use super::archive::tests::{book, book_with_metadata, spine_order_book};
 use super::{Document, EpubDocument, EpubLocation, TextNodeId, TextOffset, XHTML_NS};
 
 /// Builds an expected source location from zero-based spine and text-node
@@ -23,6 +23,52 @@ fn separates_chapters_and_maps_their_original_spine_indices() {
     let (before, after) = extracted.source_map.get_source_locations(TextOffset(6));
     assert!(before == Some(location(0, 0, 5)));
     assert!(after == Some(location(2, 0, 0)));
+}
+
+#[test]
+fn uses_epub_language_metadata_unless_overridden() {
+    let zip = book_with_metadata(
+        "<dc:language>fr-CA</dc:language>",
+        r#"<item id="main" href="main.xhtml" media-type="application/xhtml+xml"/>"#,
+        r#"<itemref idref="main"/>"#,
+        &[(
+            "OPS/package/main.xhtml",
+            b"<html><body>Bonjour le monde.</body></html>",
+        )],
+    );
+    let extracted = EpubDocument::new(zip.clone()).extract().unwrap();
+    assert_eq!(extracted.metadata.language, Some("fr-CA".parse().unwrap()));
+
+    let from_metadata = extracted.segment(None);
+    let explicit_metadata = EpubDocument::new(zip.clone())
+        .extract()
+        .unwrap()
+        .segment(Some("fr-CA".parse().unwrap()));
+    assert_eq!(
+        from_metadata.word_boundaries(),
+        explicit_metadata.word_boundaries()
+    );
+    assert_eq!(
+        from_metadata.sentence_boundaries(),
+        explicit_metadata.sentence_boundaries()
+    );
+
+    let overridden = EpubDocument::new(zip)
+        .extract()
+        .unwrap()
+        .segment(Some("en".parse().unwrap()));
+    let explicit_override = TxtDocument::new("Bonjour le monde.")
+        .extract()
+        .unwrap()
+        .segment(Some("en".parse().unwrap()));
+    assert_eq!(
+        overridden.word_boundaries(),
+        explicit_override.word_boundaries()
+    );
+    assert_eq!(
+        overridden.sentence_boundaries(),
+        explicit_override.sentence_boundaries()
+    );
 }
 
 /// Samples XHTML-safe text across scripts, including combining marks and
@@ -82,8 +128,8 @@ proptest! {
         prop_assert_eq!(epub.plaintext.as_str(), expected.as_str());
         let txt = TxtDocument::new(epub.plaintext.as_str()).extract().unwrap();
         let language = language.parse::<LanguageTag>().unwrap();
-        let epub = epub.segment(language.clone());
-        let txt = txt.segment(language);
+        let epub = epub.segment(Some(language.clone()));
+        let txt = txt.segment(Some(language));
 
         prop_assert_eq!(epub.word_boundaries(), txt.word_boundaries());
         prop_assert_eq!(epub.sentence_boundaries(), txt.sentence_boundaries());

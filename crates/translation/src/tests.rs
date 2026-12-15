@@ -14,7 +14,7 @@ fn sample_selection() -> Selection<TxtDocument> {
     let document = TxtDocument::new(plaintext)
         .extract()
         .unwrap()
-        .segment(LanguageTag::und());
+        .segment(Some(LanguageTag::und()));
     let start = plaintext.find("pretty").unwrap();
     document
         .select(
