@@ -11,10 +11,6 @@ use crate::{ProviderMessage, TranslationError};
 mod tests;
 
 const MAX_ERROR_BODY_BYTES: usize = 64 * 1024;
-const MAX_PROVIDER_MESSAGE_CHARS: usize = 200;
-const COMMON_SECRET_MARKERS: &[&str] = &[
-    "Bearer ", "bearer ", "Basic ", "basic ", "AKIA", "ASIA", "sk-", "AIza",
-];
 
 #[allow(dead_code)] // Used once adapters read error bodies for all statuses.
 pub(crate) struct ErrorResponseBody {
@@ -133,157 +129,12 @@ pub(crate) fn decode_provider_message(
     secrets: &[&str],
 ) -> Option<ProviderMessage> {
     let raw = decoded.or_else(|| extract_generic_error_message(body, content_type))?;
-    let message = sanitize_provider_message(&raw, secrets);
+    let message = ProviderMessage::sanitize(&raw, secrets);
     (!message.as_str().is_empty()).then_some(message)
-}
-
-/// Sanitizes provider error text for plain-text display.
-pub(crate) fn sanitize_provider_message(raw: &str, secrets: &[&str]) -> ProviderMessage {
-    let mut secrets: Vec<&str> = secrets
-        .iter()
-        .copied()
-        .filter(|secret| secret.chars().count() >= 4)
-        .collect();
-    secrets.sort_unstable_by_key(|secret| std::cmp::Reverse(secret.len()));
-
-    let mut text = raw.to_owned();
-    for secret in secrets {
-        text = text.replace(secret, "[redacted]");
-    }
-    text = redact_common_tokens(&text);
-    text = strip_ansi_escapes(&text);
-
-    let mut cleaned = String::with_capacity(text.len());
-    let mut pending_space = false;
-    for character in text.chars() {
-        if character.is_whitespace() {
-            pending_space = !cleaned.is_empty();
-        } else if character.is_control() || is_format_control(character) {
-            continue;
-        } else {
-            if pending_space {
-                cleaned.push(' ');
-                pending_space = false;
-            }
-            cleaned.push(character);
-        }
-    }
-
-    let mut characters = cleaned.chars();
-    let mut truncated: String = characters
-        .by_ref()
-        .take(MAX_PROVIDER_MESSAGE_CHARS)
-        .collect();
-    if characters.next().is_some() {
-        truncated.push('…');
-    }
-    ProviderMessage::from_sanitized(truncated)
 }
 
 /// Compatibility helper for statuses without typed provider decoding yet.
 pub(crate) fn provider_error_message(status: StatusCode, body: &str) -> ProviderMessage {
     decode_provider_message(body, None, None, &[])
-        .unwrap_or_else(|| ProviderMessage::from_sanitized(format!("HTTP {}", status.as_u16())))
-}
-
-fn redact_common_tokens(text: &str) -> String {
-    let mut output = String::with_capacity(text.len());
-    let mut rest = text;
-    while let Some((position, marker_len)) = find_next_secret_marker(rest) {
-        output.push_str(&rest[..position]);
-        let after_marker = &rest[position + marker_len..];
-        let token_len = after_marker
-            .char_indices()
-            .take_while(|&(_, character)| {
-                !character.is_whitespace()
-                    && !matches!(character, '"' | '\'' | ',' | ';' | ')' | ']' | '}')
-            })
-            .map(|(index, character)| index + character.len_utf8())
-            .last()
-            .unwrap_or(0);
-        output.push_str("[redacted]");
-        rest = &after_marker[token_len..];
-    }
-    output.push_str(rest);
-    output
-}
-
-fn find_next_secret_marker(text: &str) -> Option<(usize, usize)> {
-    let mut best: Option<(usize, usize)> = None;
-    for marker in COMMON_SECRET_MARKERS {
-        if let Some(position) = find_valid_marker(text, marker)
-            && best.is_none_or(|(best_position, _)| position < best_position)
-        {
-            best = Some((position, marker.len()));
-        }
-    }
-    best
-}
-
-fn find_valid_marker(text: &str, marker: &str) -> Option<usize> {
-    let mut search_start = 0;
-    while let Some(relative) = text[search_start..].find(marker) {
-        let position = search_start + relative;
-        let boundary = text[..position]
-            .chars()
-            .next_back()
-            .is_none_or(|character| {
-                !character.is_alphanumeric() && character != '_' && character != '-'
-            });
-        if boundary {
-            return Some(position);
-        }
-        search_start = position + marker.len();
-    }
-    None
-}
-
-fn strip_ansi_escapes(text: &str) -> String {
-    let mut output = String::with_capacity(text.len());
-    let mut characters = text.chars().peekable();
-    while let Some(character) = characters.next() {
-        if character != '\u{1b}' {
-            output.push(character);
-            continue;
-        }
-        match characters.peek().copied() {
-            Some('[') => {
-                characters.next();
-                for next in characters.by_ref() {
-                    if ('@'..='~').contains(&next) {
-                        break;
-                    }
-                }
-            }
-            Some(']') => {
-                characters.next();
-                while let Some(next) = characters.next() {
-                    if next == '\u{07}' {
-                        break;
-                    }
-                    if next == '\u{1b}' && characters.peek() == Some(&'\\') {
-                        characters.next();
-                        break;
-                    }
-                }
-            }
-            Some(_) => {
-                characters.next();
-            }
-            None => {}
-        }
-    }
-    output
-}
-
-fn is_format_control(character: char) -> bool {
-    matches!(
-        character,
-        '\u{061c}'
-            | '\u{200b}'..='\u{200f}'
-            | '\u{202a}'..='\u{202e}'
-            | '\u{2060}'..='\u{206f}'
-            | '\u{feff}'
-            | '\u{fff9}'..='\u{fffb}'
-    )
+        .unwrap_or_else(|| ProviderMessage::sanitize(&format!("HTTP {}", status.as_u16()), &[]))
 }

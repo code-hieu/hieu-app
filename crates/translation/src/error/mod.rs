@@ -1,40 +1,17 @@
-use std::{fmt, time::Duration};
+use std::time::Duration;
 
 use crate::MAX_RETRY_AFTER;
 
+mod message;
 #[cfg(test)]
 mod tests;
+
+pub use message::ProviderMessage;
 
 /// A request cannot translate from or into an undetermined language.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 #[error("translation languages must not be undetermined")]
 pub struct InvalidLanguagePair;
-
-/// A sanitized, untrusted-provider message intended for plain-text display.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ProviderMessage(String);
-
-impl ProviderMessage {
-    pub(crate) fn from_sanitized(message: String) -> Self {
-        Self(message)
-    }
-
-    pub fn as_str(&self) -> &str {
-        &self.0
-    }
-}
-
-impl AsRef<str> for ProviderMessage {
-    fn as_ref(&self) -> &str {
-        &self.0
-    }
-}
-
-impl fmt::Display for ProviderMessage {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(&self.0)
-    }
-}
 
 /// The reason a translation could not be produced.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]

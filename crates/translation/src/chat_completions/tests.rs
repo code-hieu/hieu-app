@@ -4,8 +4,7 @@ use reqwest::header::{HeaderMap, HeaderValue};
 use serde_json::json;
 
 use crate::{
-    EndpointTemplate, ProviderMessage, TranslationError, TranslationRequest, TranslationResponse,
-    TranslationService,
+    EndpointTemplate, TranslationError, TranslationRequest, TranslationResponse, TranslationService,
 };
 
 use super::{ChatCompletionsConfig, ChatCompletionsService};
@@ -365,27 +364,18 @@ async fn server_errors_map_to_unavailable_with_retry_after_when_present() {
 
 #[tokio::test]
 async fn other_errors_use_sanitized_and_truncated_provider_messages() {
-    assert_eq!(
-        error_for(
-            418,
-            &[],
+    for (body, expected) in [
+        (
             r#"{"error":{"message":"  explicit provider message  ","type":"token"}}"#,
-        )
-        .await,
-        TranslationError::Provider(ProviderMessage::from_sanitized(
-            "explicit provider message".to_owned()
-        )),
-    );
-    assert_eq!(
-        error_for(418, &[], "  plain text error  ").await,
-        TranslationError::Provider(ProviderMessage::from_sanitized(
-            "plain text error".to_owned()
-        )),
-    );
-    assert_eq!(
-        error_for(418, &[], "   ").await,
-        TranslationError::Provider(ProviderMessage::from_sanitized("HTTP 418".to_owned())),
-    );
+            "explicit provider message",
+        ),
+        ("  plain text error  ", "plain text error"),
+        ("   ", "HTTP 418"),
+    ] {
+        let error = error_for(418, &[], body).await;
+        assert!(matches!(error, TranslationError::Provider(_)));
+        assert_eq!(error.message(), Some(expected));
+    }
 
     let long_body = "x".repeat(250);
     let TranslationError::Provider(message) = error_for(418, &[], &long_body).await else {

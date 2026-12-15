@@ -4,8 +4,7 @@ use reqwest::header::{HeaderMap, HeaderValue};
 use serde_json::json;
 
 use crate::{
-    EndpointTemplate, ProviderMessage, TranslationError, TranslationRequest, TranslationResponse,
-    TranslationService,
+    EndpointTemplate, TranslationError, TranslationRequest, TranslationResponse, TranslationService,
 };
 
 use super::{AnthropicConfig, AnthropicService};
@@ -325,15 +324,14 @@ async fn server_and_overload_errors_map_to_unavailable_with_retry_after() {
 
 #[tokio::test]
 async fn other_errors_use_sanitized_and_truncated_provider_messages() {
-    assert_eq!(
-        error_for(
-            418,
-            &[],
-            r#"{"type":"error","error":{"type":"teapot","message":"  explicit provider message  "}}"#,
-        )
-        .await,
-        TranslationError::Provider(ProviderMessage::from_sanitized("explicit provider message".to_owned())),
-    );
+    let error = error_for(
+        418,
+        &[],
+        r#"{"type":"error","error":{"type":"teapot","message":"  explicit provider message  "}}"#,
+    )
+    .await;
+    assert!(matches!(error, TranslationError::Provider(_)));
+    assert_eq!(error.message(), Some("explicit provider message"));
     let long_body = "x".repeat(250);
     let TranslationError::Provider(message) = error_for(418, &[], &long_body).await else {
         panic!("expected a provider error");

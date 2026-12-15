@@ -26,9 +26,7 @@ fn classifies_retryable_errors() {
         TranslationError::Authentication { message: None },
         TranslationError::Blocked { message: None },
         TranslationError::InvalidResponse,
-        TranslationError::Provider(ProviderMessage::from_sanitized(
-            "unexpected status".to_owned(),
-        )),
+        TranslationError::Provider(ProviderMessage::sanitize("unexpected status", &[])),
     ] {
         assert!(!error.is_retryable(), "{error:?} should not be retryable");
     }
@@ -65,4 +63,19 @@ fn classifies_retryable_errors() {
         .retry_after(),
         Some(MAX_RETRY_AFTER),
     );
+}
+
+#[test]
+fn provider_message_is_sanitized_at_construction() {
+    let message = ProviderMessage::sanitize(
+        " \u{1b}[31mDenied\u{1b}[0m\n\tfor custom-secret\u{202e} ",
+        &["custom-secret"],
+    );
+    let error = TranslationError::Rejected {
+        message: Some(message),
+    };
+    assert_eq!(error.message(), Some("Denied for [redacted]"));
+
+    let short = ProviderMessage::sanitize("bad key: abc", &["", "abc"]);
+    assert_eq!(short.as_str(), "bad key: [redacted]");
 }
