@@ -1,6 +1,8 @@
 use reqwest::header::{HeaderMap, HeaderValue};
 
-use super::AnthropicConfig;
+use crate::TranslationService;
+
+use super::{AnthropicConfig, AnthropicService};
 
 fn endpoint() -> reqwest::Url {
     "https://api.anthropic.com/v1/messages".parse().unwrap()
@@ -53,4 +55,24 @@ fn debug_shows_none_when_no_api_key_is_configured() {
 
     assert!(debug.contains("api_key: None"));
     assert!(!debug.contains("[redacted]"));
+}
+
+#[test]
+fn service_reports_provider_and_configured_model() {
+    let config = AnthropicConfig::new(endpoint(), "claude-model", 2048);
+    let service = AnthropicService::new(config);
+
+    assert_eq!(service.provider(), "anthropic");
+    assert_eq!(service.model(), "claude-model");
+    assert_eq!(service.config().endpoint, endpoint());
+    assert_eq!(service.config().max_tokens, 2048);
+}
+
+#[test]
+fn service_metadata_is_available_through_dynamic_dispatch() {
+    let config = AnthropicConfig::new(endpoint(), "claude-model", 2048);
+    let service: Box<dyn TranslationService> = Box::new(AnthropicService::new(config));
+
+    assert_eq!(service.provider(), "anthropic");
+    assert_eq!(service.model(), "claude-model");
 }

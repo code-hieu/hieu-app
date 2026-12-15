@@ -15,7 +15,7 @@ mod prompt;
 mod response;
 mod retry;
 
-pub use anthropic::AnthropicConfig;
+pub use anthropic::{AnthropicConfig, AnthropicService};
 pub use chat_completions::{ChatCompletionsConfig, ChatCompletionsService};
 pub use error::{InvalidLanguagePair, TranslationError};
 pub use prompt::{PROMPT_VERSION, Prompt};

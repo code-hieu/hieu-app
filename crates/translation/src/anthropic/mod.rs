@@ -2,6 +2,8 @@ use std::fmt;
 
 use reqwest::{Url, header::HeaderMap};
 
+use crate::{REQUEST_TIMEOUT, TranslationFuture, TranslationRequest, TranslationService};
+
 #[cfg(test)]
 mod tests;
 
@@ -53,5 +55,45 @@ impl fmt::Debug for AnthropicConfig {
             .field("temperature", &self.temperature)
             .field("anthropic_version", &self.anthropic_version)
             .finish()
+    }
+}
+
+/// Service for the Anthropic Messages API.
+pub struct AnthropicService {
+    client: reqwest::Client,
+    config: AnthropicConfig,
+}
+
+impl AnthropicService {
+    /// Creates a service whose HTTP client times out each request after
+    /// [`REQUEST_TIMEOUT`]. Wrap it in [`crate::DeadlineService`] to bound
+    /// retries too.
+    pub fn new(config: AnthropicConfig) -> Self {
+        let client = reqwest::Client::builder()
+            .timeout(REQUEST_TIMEOUT)
+            .build()
+            .expect("failed to build HTTP client");
+        Self { client, config }
+    }
+
+    pub fn config(&self) -> &AnthropicConfig {
+        &self.config
+    }
+}
+
+impl TranslationService for AnthropicService {
+    fn provider(&self) -> &str {
+        "anthropic"
+    }
+
+    fn model(&self) -> &str {
+        &self.config.model
+    }
+
+    fn translate<'a>(&'a self, _request: &'a TranslationRequest) -> TranslationFuture<'a> {
+        Box::pin(async move {
+            let _ = &self.client;
+            todo!("anthropic translation is not implemented yet")
+        })
     }
 }
