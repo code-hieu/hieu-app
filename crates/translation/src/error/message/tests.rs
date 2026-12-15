@@ -72,8 +72,26 @@ fn noise() -> impl Strategy<Value = String> {
 
 proptest! {
     #[test]
-    fn sanitized_output_is_bounded(raw in any::<String>()) {
-        let sanitized = ProviderMessage::sanitize(&raw, &[]);
+    fn sanitized_output_is_bounded(
+        raw in any::<String>(),
+        secret in secret(),
+        separator in separator(),
+        split_percent in 0usize..=100,
+        repeats in 1usize..=40,
+    ) {
+        let secret_chars: Vec<char> = secret.chars().collect();
+        let split = secret_chars.len() * split_percent / 100;
+        let first: String = secret_chars[..split].iter().collect();
+        let second: String = secret_chars[split..].iter().collect();
+        let input = format!(
+            "{}{} {}{}{raw}",
+            secret.repeat(repeats),
+            first,
+            separator,
+            second
+        );
+
+        let sanitized = ProviderMessage::sanitize(&input, &[secret.as_str()]);
         let output = sanitized.as_str();
         let len = output.chars().count();
         prop_assert!(len <= MAX_PROVIDER_MESSAGE_CHARS + 1);
