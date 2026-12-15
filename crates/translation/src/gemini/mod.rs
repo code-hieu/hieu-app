@@ -1,9 +1,15 @@
 use std::fmt;
 
 use reqwest::header::HeaderMap;
+use serde::Serialize;
 
 use crate::endpoint::EndpointTemplate;
-use crate::{REQUEST_TIMEOUT, TranslationFuture, TranslationRequest, TranslationService};
+use crate::http::map_reqwest_error;
+use crate::{
+    REQUEST_TIMEOUT, TranslationError, TranslationFuture, TranslationRequest, TranslationService,
+};
+
+const API_KEY_HEADER: &str = "x-goog-api-key";
 
 #[cfg(test)]
 mod tests;
@@ -92,6 +98,36 @@ impl fmt::Debug for GeminiConfig {
     }
 }
 
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct GeminiRequestBody {
+    system_instruction: GeminiContent,
+    contents: Vec<GeminiContent>,
+    generation_config: GenerationConfig,
+}
+
+#[derive(Serialize)]
+struct GeminiContent {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    role: Option<&'static str>,
+    parts: Vec<GeminiPart>,
+}
+
+#[derive(Serialize)]
+struct GeminiPart {
+    text: String,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct GenerationConfig {
+    response_mime_type: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    temperature: Option<f32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    max_output_tokens: Option<u32>,
+}
+
 /// Service for Google's Gemini generateContent API.
 pub struct GeminiService {
     client: reqwest::Client,
@@ -113,6 +149,42 @@ impl GeminiService {
     pub fn config(&self) -> &GeminiConfig {
         &self.config
     }
+
+    fn request_body(&self, request: &TranslationRequest) -> GeminiRequestBody {
+        let prompt = request.to_prompt();
+        GeminiRequestBody {
+            system_instruction: GeminiContent {
+                role: None,
+                parts: vec![GeminiPart {
+                    text: prompt.system.to_owned(),
+                }],
+            },
+            contents: vec![GeminiContent {
+                role: Some("user"),
+                parts: vec![GeminiPart { text: prompt.user }],
+            }],
+            generation_config: GenerationConfig {
+                response_mime_type: "application/json",
+                temperature: self.config.temperature,
+                max_output_tokens: self.config.max_output_tokens,
+            },
+        }
+    }
+
+    async fn send(&self, body: &GeminiRequestBody) -> Result<reqwest::Response, TranslationError> {
+        let endpoint = self.config.endpoint.resolve(&self.config.model);
+        let mut builder = self.client.post(endpoint).json(body);
+        if let Some(api_key) = self.config.api_key.as_deref()
+            && !self.config.extra_headers.contains_key(API_KEY_HEADER)
+        {
+            builder = builder.header(API_KEY_HEADER, api_key);
+        }
+        builder
+            .headers(self.config.extra_headers.clone())
+            .send()
+            .await
+            .map_err(map_reqwest_error)
+    }
 }
 
 impl TranslationService for GeminiService {
@@ -124,10 +196,11 @@ impl TranslationService for GeminiService {
         &self.config.model
     }
 
-    fn translate<'a>(&'a self, _request: &'a TranslationRequest) -> TranslationFuture<'a> {
+    fn translate<'a>(&'a self, request: &'a TranslationRequest) -> TranslationFuture<'a> {
         Box::pin(async move {
-            let _ = &self.client;
-            todo!("gemini translation is not implemented yet")
+            let body = self.request_body(request);
+            let _response = self.send(&body).await?;
+            todo!("gemini response parsing is not implemented yet")
         })
     }
 }

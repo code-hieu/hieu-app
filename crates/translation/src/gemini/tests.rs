@@ -1,8 +1,28 @@
 use reqwest::header::{HeaderMap, HeaderValue};
+use serde_json::json;
 
-use crate::{EndpointTemplate, TranslationService};
+use crate::{EndpointTemplate, TranslationRequest, TranslationService};
 
 use super::{GeminiConfig, GeminiService};
+
+fn sample_request() -> TranslationRequest {
+    TranslationRequest::new(
+        "en".parse().unwrap(),
+        "fr-CA".parse().unwrap(),
+        "pretty".to_owned(),
+        "It's ".to_owned(),
+        " short.".to_owned(),
+    )
+    .unwrap()
+}
+
+fn mock_endpoint(server: &mockito::Server) -> EndpointTemplate {
+    EndpointTemplate::parse(&format!(
+        "{}/v1beta/models/{{model}}:generateContent",
+        server.url()
+    ))
+    .unwrap()
+}
 
 fn endpoint() -> EndpointTemplate {
     EndpointTemplate::parse(
@@ -89,4 +109,122 @@ fn service_metadata_is_available_through_dynamic_dispatch() {
 
     assert_eq!(service.provider(), "gemini");
     assert_eq!(service.model(), "gemini-model");
+}
+
+#[test]
+fn request_body_contains_system_contents_and_generation_config() {
+    let config = GeminiConfig::new(endpoint(), "gemini-model")
+        .with_temperature(0.25)
+        .with_max_output_tokens(1024);
+    let service = GeminiService::new(config);
+    let request = sample_request();
+    let prompt = request.to_prompt();
+    let body = service.request_body(&request);
+
+    assert_eq!(
+        serde_json::to_value(body).unwrap(),
+        json!({
+            "systemInstruction": {"parts": [{"text": prompt.system}]},
+            "contents": [{"role": "user", "parts": [{"text": prompt.user}]}],
+            "generationConfig": {
+                "responseMimeType": "application/json",
+                "temperature": 0.25,
+                "maxOutputTokens": 1024,
+            },
+        }),
+    );
+}
+
+#[test]
+fn request_body_omits_optional_generation_settings() {
+    let config = GeminiConfig::new(endpoint(), "gemini-model").without_temperature();
+    let service = GeminiService::new(config);
+    let body = service.request_body(&sample_request());
+
+    let value = serde_json::to_value(body).unwrap();
+    assert_eq!(
+        value["generationConfig"],
+        json!({"responseMimeType": "application/json"})
+    );
+    assert_eq!(value["contents"].as_array().unwrap().len(), 1);
+    assert_eq!(
+        value["systemInstruction"]["parts"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+}
+
+#[tokio::test]
+async fn send_posts_json_with_auth_headers_and_resolved_model_path() {
+    let mut server = mockito::Server::new_async().await;
+    let mut extra_headers = HeaderMap::new();
+    extra_headers.insert("x-extra", HeaderValue::from_static("extra-value"));
+    let config = GeminiConfig::new(mock_endpoint(&server), "gemini-model")
+        .with_api_key("api-secret")
+        .with_extra_headers(extra_headers);
+    let service = GeminiService::new(config);
+    let body = service.request_body(&sample_request());
+
+    let mock = server
+        .mock("POST", "/v1beta/models/gemini-model:generateContent")
+        .match_header("x-goog-api-key", "api-secret")
+        .match_header("x-extra", "extra-value")
+        .match_header(
+            "content-type",
+            mockito::Matcher::Regex("application/json".to_owned()),
+        )
+        .match_body(mockito::Matcher::Json(serde_json::to_value(&body).unwrap()))
+        .with_status(200)
+        .with_body("{}")
+        .expect(1)
+        .create_async()
+        .await;
+
+    let response = service.send(&body).await.unwrap();
+
+    assert_eq!(response.status(), reqwest::StatusCode::OK);
+    mock.assert_async().await;
+}
+
+#[tokio::test]
+async fn send_omits_api_key_without_config_and_lets_extra_headers_override() {
+    let mut server = mockito::Server::new_async().await;
+    let url = mock_endpoint(&server);
+
+    let local_config = GeminiConfig::new(url.clone(), "gemini-model");
+    let local_service = GeminiService::new(local_config);
+    let body = local_service.request_body(&sample_request());
+    let no_key = server
+        .mock("POST", "/v1beta/models/gemini-model:generateContent")
+        .match_header("x-goog-api-key", mockito::Matcher::Missing)
+        .with_status(200)
+        .with_body("{}")
+        .create_async()
+        .await;
+    local_service.send(&body).await.unwrap();
+    no_key.assert_async().await;
+
+    let mut extra_headers = HeaderMap::new();
+    extra_headers.insert(
+        "x-goog-api-key",
+        HeaderValue::from_static("explicit-secret"),
+    );
+    let override_config = GeminiConfig::new(url, "gemini-model")
+        .with_api_key("api-secret")
+        .with_extra_headers(extra_headers);
+    let override_service = GeminiService::new(override_config);
+    let overridden = server
+        .mock("POST", "/v1beta/models/gemini-model:generateContent")
+        .match_header("x-goog-api-key", "explicit-secret")
+        .with_status(200)
+        .with_body("{}")
+        .create_async()
+        .await;
+    override_service
+        .send(&override_service.request_body(&sample_request()))
+        .await
+        .unwrap();
+    overridden.assert_async().await;
 }
