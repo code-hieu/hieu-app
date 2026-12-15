@@ -201,7 +201,10 @@ async fn send_omits_auth_without_a_key_and_lets_explicit_headers_win() {
 async fn connection_failures_map_to_network_errors() {
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let addr = listener.local_addr().unwrap();
-    drop(listener);
+    let server = std::thread::spawn(move || {
+        let (stream, _) = listener.accept().unwrap();
+        drop(stream);
+    });
     let url = format!("http://{addr}/v1/chat/completions")
         .parse()
         .unwrap();
@@ -211,6 +214,7 @@ async fn connection_failures_map_to_network_errors() {
     let result = service.send(&body).await;
 
     assert!(matches!(result, Err(TranslationError::Network)));
+    server.join().unwrap();
 }
 
 #[tokio::test]

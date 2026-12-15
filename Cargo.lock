@@ -4570,6 +4570,7 @@ dependencies = [
  "futures-executor",
  "httpdate",
  "mockito",
+ "percent-encoding",
  "proptest",
  "reqwest",
  "serde",

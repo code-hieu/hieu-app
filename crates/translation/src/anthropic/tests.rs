@@ -337,7 +337,10 @@ async fn parses_text_blocks_into_a_translation_response() {
 async fn connection_failures_map_to_network_errors() {
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let addr = listener.local_addr().unwrap();
-    drop(listener);
+    let server = std::thread::spawn(move || {
+        let (stream, _) = listener.accept().unwrap();
+        drop(stream);
+    });
     let url = format!("http://{addr}/v1/messages").parse().unwrap();
     let service = AnthropicService::new(AnthropicConfig::new(url, "claude-model", 2048));
     let body = service.request_body(&sample_request());
@@ -345,6 +348,7 @@ async fn connection_failures_map_to_network_errors() {
     let result = service.send(&body).await;
 
     assert!(matches!(result, Err(TranslationError::Network)));
+    server.join().unwrap();
 }
 
 #[tokio::test]

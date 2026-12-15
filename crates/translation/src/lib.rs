@@ -9,6 +9,7 @@ mod tests;
 
 mod anthropic;
 mod chat_completions;
+mod endpoint;
 mod error;
 mod http;
 mod prompt;
@@ -17,6 +18,7 @@ mod retry;
 
 pub use anthropic::{AnthropicConfig, AnthropicService};
 pub use chat_completions::{ChatCompletionsConfig, ChatCompletionsService};
+pub use endpoint::{EndpointTemplate, InvalidEndpointTemplate};
 pub use error::{InvalidLanguagePair, TranslationError};
 pub use prompt::{PROMPT_VERSION, Prompt};
 pub use retry::{RetryConfig, RetryingService};
