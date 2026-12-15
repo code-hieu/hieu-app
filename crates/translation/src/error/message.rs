@@ -6,9 +6,15 @@ use icu_properties::{CodePointMapData, props::GeneralCategory};
 mod tests;
 
 const MAX_PROVIDER_MESSAGE_CHARS: usize = 200;
+const REDACTION_MARKER: &str = "[redacted]";
 const COMMON_SECRET_MARKERS: &[&str] = &[
     "Bearer ", "bearer ", "Basic ", "basic ", "AKIA", "ASIA", "sk-", "AIza",
 ];
+
+enum Piece<'a> {
+    Text(&'a str),
+    Redacted,
+}
 
 /// A sanitized, untrusted-provider message intended for plain-text display only.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -44,20 +50,8 @@ impl ProviderMessage {
             }
         }
 
-        for secret in secrets {
-            cleaned = cleaned.replace(secret, "[redacted]");
-        }
-        cleaned = redact_common_tokens(&cleaned);
-
-        let mut characters = cleaned.chars();
-        let mut truncated: String = characters
-            .by_ref()
-            .take(MAX_PROVIDER_MESSAGE_CHARS)
-            .collect();
-        if characters.next().is_some() {
-            truncated.push('…');
-        }
-        Self(truncated)
+        let pieces = redact_pieces(&cleaned, &secrets);
+        Self(render_bounded(&pieces))
     }
 
     pub fn as_str(&self) -> &str {
@@ -77,56 +71,104 @@ impl fmt::Display for ProviderMessage {
     }
 }
 
-fn redact_common_tokens(text: &str) -> String {
-    let mut output = String::with_capacity(text.len());
-    let mut rest = text;
-    while let Some((position, marker_len)) = find_next_secret_marker(rest) {
-        output.push_str(&rest[..position]);
-        let after_marker = &rest[position + marker_len..];
-        let token_len = after_marker
-            .char_indices()
-            .take_while(|&(_, character)| {
-                !character.is_whitespace()
-                    && !matches!(character, '"' | '\'' | ',' | ';' | ')' | ']' | '}')
-            })
-            .map(|(index, character)| index + character.len_utf8())
-            .last()
-            .unwrap_or(0);
-        output.push_str("[redacted]");
-        rest = &after_marker[token_len..];
+fn redact_pieces<'a>(text: &'a str, secrets: &[&str]) -> Vec<Piece<'a>> {
+    let mut pieces = Vec::new();
+    let mut text_start = 0;
+    let mut position = 0;
+    while position < text.len() {
+        let rest = &text[position..];
+        let secret_match = secrets
+            .iter()
+            .find_map(|secret| rest.starts_with(secret).then_some(secret.len()));
+        let common_token_match = common_token_match(text, position);
+        let matched = match (secret_match, common_token_match) {
+            (Some(secret), Some(common)) => Some(secret.max(common)),
+            (Some(secret), None) => Some(secret),
+            (None, Some(common)) => Some(common),
+            (None, None) => None,
+        };
+
+        if let Some(matched) = matched {
+            if text_start < position {
+                pieces.push(Piece::Text(&text[text_start..position]));
+            }
+            pieces.push(Piece::Redacted);
+            position += matched;
+            text_start = position;
+        } else {
+            let character = rest.chars().next().expect("position is inside text");
+            position += character.len_utf8();
+        }
     }
-    output.push_str(rest);
+    if text_start < text.len() {
+        pieces.push(Piece::Text(&text[text_start..]));
+    }
+    pieces
+}
+
+fn common_token_match(text: &str, position: usize) -> Option<usize> {
+    let boundary = text[..position]
+        .chars()
+        .next_back()
+        .is_none_or(|character| {
+            !character.is_alphanumeric() && character != '_' && character != '-'
+        });
+    if !boundary {
+        return None;
+    }
+
+    let rest = &text[position..];
+    let marker_len = COMMON_SECRET_MARKERS
+        .iter()
+        .filter(|marker| rest.starts_with(**marker))
+        .map(|marker| marker.len())
+        .max()?;
+    let after_marker = &rest[marker_len..];
+    let token_len = after_marker
+        .char_indices()
+        .take_while(|&(_, character)| {
+            !character.is_whitespace()
+                && !matches!(character, '"' | '\'' | ',' | ';' | ')' | ']' | '}')
+        })
+        .map(|(index, character)| index + character.len_utf8())
+        .last()
+        .unwrap_or(0);
+    Some(marker_len + token_len)
+}
+
+fn render_bounded(pieces: &[Piece<'_>]) -> String {
+    let marker_chars = REDACTION_MARKER.chars().count();
+    let mut output = String::with_capacity(MAX_PROVIDER_MESSAGE_CHARS + 1);
+    let mut output_chars = 0;
+    let mut truncated = false;
+
+    'pieces: for piece in pieces {
+        match piece {
+            Piece::Text(text) => {
+                for character in text.chars() {
+                    if output_chars == MAX_PROVIDER_MESSAGE_CHARS {
+                        truncated = true;
+                        break 'pieces;
+                    }
+                    output.push(character);
+                    output_chars += 1;
+                }
+            }
+            Piece::Redacted => {
+                if output_chars + marker_chars > MAX_PROVIDER_MESSAGE_CHARS {
+                    truncated = true;
+                    break 'pieces;
+                }
+                output.push_str(REDACTION_MARKER);
+                output_chars += marker_chars;
+            }
+        }
+    }
+
+    if truncated {
+        output.push('…');
+    }
     output
-}
-
-fn find_next_secret_marker(text: &str) -> Option<(usize, usize)> {
-    let mut best: Option<(usize, usize)> = None;
-    for marker in COMMON_SECRET_MARKERS {
-        if let Some(position) = find_valid_marker(text, marker)
-            && best.is_none_or(|(best_position, _)| position < best_position)
-        {
-            best = Some((position, marker.len()));
-        }
-    }
-    best
-}
-
-fn find_valid_marker(text: &str, marker: &str) -> Option<usize> {
-    let mut search_start = 0;
-    while let Some(relative) = text[search_start..].find(marker) {
-        let position = search_start + relative;
-        let boundary = text[..position]
-            .chars()
-            .next_back()
-            .is_none_or(|character| {
-                !character.is_alphanumeric() && character != '_' && character != '-'
-            });
-        if boundary {
-            return Some(position);
-        }
-        search_start = position + marker.len();
-    }
-    None
 }
 
 fn strip_ansi_escapes(text: &str) -> String {

@@ -81,4 +81,18 @@ fn provider_message_is_sanitized_at_construction() {
 
     let format = ProviderMessage::sanitize("a\u{00ad}\u{200c}b\u{e0020}c", &[]);
     assert_eq!(format.as_str(), "abc");
+
+    let no_rescan = ProviderMessage::sanitize("redact", &["red", "act"]);
+    assert_eq!(no_rescan.as_str(), "[redacted][redacted]");
+
+    let prefix = "x".repeat(195);
+    let atomic_marker = ProviderMessage::sanitize(&format!("{prefix}secret"), &["secret"]);
+    assert_eq!(atomic_marker.as_str(), format!("{prefix}…"));
+
+    let fitting_prefix = "x".repeat(190);
+    let fitting_marker = ProviderMessage::sanitize(&format!("{fitting_prefix}secret"), &["secret"]);
+    assert_eq!(
+        fitting_marker.as_str(),
+        format!("{fitting_prefix}[redacted]")
+    );
 }
