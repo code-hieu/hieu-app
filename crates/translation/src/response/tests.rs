@@ -1,3 +1,4 @@
+use proptest::prelude::*;
 use serde_json::json;
 
 use crate::TranslationError;
@@ -61,5 +62,37 @@ fn malformed_or_unclosed_fences_are_invalid_responses() {
             Err(TranslationError::InvalidResponse),
             "content: {content:?}",
         );
+    }
+}
+
+proptest! {
+    #[test]
+    fn accepted_fence_wrappers_preserve_the_response(
+        tail in any::<String>(),
+        label in prop::option::of(proptest::sample::select(vec![
+            "json", "JSON", "json5", "foo-bar", "text_1", "json+ld",
+        ])),
+        multiline in any::<bool>(),
+        content_on_opening_line in any::<bool>(),
+        outer_leading in proptest::sample::select(vec!["", " ", "\n", "\t "]),
+        outer_trailing in proptest::sample::select(vec!["", " ", "\n", " \n"]),
+        inner_leading in proptest::sample::select(vec!["", " ", "\n", "\n  "]),
+        inner_trailing in proptest::sample::select(vec!["", " ", "\n", "\n  "]),
+    ) {
+        let translation = format!("x{tail}");
+        let json = json!({"translation": translation}).to_string();
+        let inner = format!("{inner_leading}{json}{inner_trailing}");
+        let label = label.unwrap_or("");
+        let opening = match (multiline, content_on_opening_line) {
+            (true, false) => format!("```{label}\n{inner}"),
+            (true, true) if label.is_empty() => format!("``` {inner}"),
+            (true, true) | (false, _) if !label.is_empty() => format!("```{label} {inner}"),
+            (true, true) | (false, _) => format!("```{inner}"),
+        };
+        let content = format!("{outer_leading}{opening}```{outer_trailing}");
+
+        let parsed = parse_translation_json(&content).unwrap();
+
+        prop_assert_eq!(parsed.translation, translation, "content: {:?}", content);
     }
 }

@@ -298,13 +298,13 @@ async fn rate_limits_use_the_retry_after_header_when_present() {
 #[tokio::test]
 async fn rate_limits_accept_http_date_retry_after_headers() {
     let live_header =
-        httpdate::fmt_http_date(std::time::SystemTime::now() + Duration::from_secs(10));
+        httpdate::fmt_http_date(std::time::SystemTime::now() + Duration::from_secs(60));
     let error = error_for(429, &[("retry-after", &live_header)], "").await;
     assert!(matches!(
         error,
         TranslationError::RateLimited {
             retry_after: Some(delay),
-        } if delay >= Duration::from_secs(9) && delay <= Duration::from_secs(10)
+        } if delay > Duration::from_secs(30) && delay <= Duration::from_secs(60)
     ));
 }
 

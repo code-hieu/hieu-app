@@ -16,4 +16,5 @@ tokio = { version = "1", features = ["time"] }
 [dev-dependencies]
 futures-executor = "0.3"
 mockito = "1.7"
+proptest = { version = "1.12", default-features = false, features = ["std"] }
 tokio = { version = "1", features = ["macros", "rt", "test-util"] }
