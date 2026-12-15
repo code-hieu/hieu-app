@@ -328,6 +328,23 @@ async fn authentication_and_rejected_statuses_map_to_their_errors() {
 }
 
 #[tokio::test]
+async fn typed_decoder_miss_falls_back_to_generic_extraction() {
+    for (body, expected) in [
+        (r#"{"message":"top-level fallback"}"#, "top-level fallback"),
+        (r#"{"detail":"detail fallback"}"#, "detail fallback"),
+        (
+            r#"{"type":"error","error":{"message":123},"detail":"detail fallback"}"#,
+            "detail fallback",
+        ),
+        ("  legacy provider failure  ", "legacy provider failure"),
+    ] {
+        let error = error_for(400, &[], body).await;
+        assert!(matches!(error, TranslationError::Rejected { .. }), "{body}");
+        assert_eq!(error.message(), Some(expected), "{body}");
+    }
+}
+
+#[tokio::test]
 async fn oversized_error_body_is_bounded() {
     let body = "provider failure ".repeat(10_000);
     let error = error_for(503, &[], &body).await;
