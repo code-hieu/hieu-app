@@ -267,6 +267,16 @@ async fn rate_limits_use_the_retry_after_header_when_present() {
         error_for(429, &[], "").await,
         TranslationError::RateLimited { retry_after: None }
     );
+
+    let date_header =
+        httpdate::fmt_http_date(std::time::SystemTime::now() + Duration::from_secs(60));
+    let error = error_for(429, &[("retry-after", &date_header)], "").await;
+    assert!(matches!(
+        error,
+        TranslationError::RateLimited {
+            retry_after: Some(delay),
+        } if delay > Duration::from_secs(30) && delay <= Duration::from_secs(60)
+    ));
 }
 
 #[tokio::test]
@@ -324,6 +334,47 @@ async fn parses_text_blocks_into_a_translation_response() {
 }
 
 #[tokio::test]
+async fn connection_failures_map_to_network_errors() {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    drop(listener);
+    let url = format!("http://{addr}/v1/messages").parse().unwrap();
+    let service = AnthropicService::new(AnthropicConfig::new(url, "claude-model", 2048));
+    let body = service.request_body(&sample_request());
+
+    let result = service.send(&body).await;
+
+    assert!(matches!(result, Err(TranslationError::Network)));
+}
+
+#[tokio::test]
+async fn request_timeouts_map_to_timeout_errors() {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    let server = std::thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        std::thread::sleep(Duration::from_millis(200));
+        let _ = std::io::Write::write_all(
+            &mut stream,
+            b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\n{}",
+        );
+    });
+    let url = format!("http://{addr}/v1/messages").parse().unwrap();
+    let config = AnthropicConfig::new(url, "claude-model", 2048);
+    let body = AnthropicService::new(config.clone()).request_body(&sample_request());
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_millis(50))
+        .build()
+        .unwrap();
+    let service = AnthropicService { client, config };
+
+    let result = service.send(&body).await;
+
+    assert!(matches!(result, Err(TranslationError::Timeout)));
+    server.join().unwrap();
+}
+
+#[tokio::test]
 async fn translates_end_to_end_through_the_service() {
     let mut server = mockito::Server::new_async().await;
     let url = format!("{}/v1/messages", server.url()).parse().unwrap();
@@ -361,6 +412,8 @@ async fn malformed_provider_responses_map_to_invalid_response() {
         r#"{"content":[{"type":"text","text":null}],"stop_reason":"end_turn"}"#,
         r#"{"content":[{"type":"text","text":"{\"translation\":\"   \"}"}],"stop_reason":"end_turn"}"#,
         r#"{"content":[{"type":"text","text":"{\"wrong\":\"ok\"}"}],"stop_reason":"end_turn"}"#,
+        r#"{"content":"oops","stop_reason":"end_turn"}"#,
+        r#"{"content":[{"type":"text","text":"{\"translation\":\"trunc"}],"stop_reason":"max_tokens"}"#,
     ];
     for body in cases {
         assert_eq!(
