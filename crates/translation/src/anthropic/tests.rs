@@ -7,7 +7,7 @@ use crate::{
     EndpointTemplate, TranslationError, TranslationRequest, TranslationResponse, TranslationService,
 };
 
-use super::{AnthropicConfig, AnthropicService};
+use super::{AnthropicConfig, AnthropicService, decode_anthropic_error};
 
 fn endpoint() -> EndpointTemplate {
     EndpointTemplate::parse("https://api.anthropic.com/v1/messages").unwrap()
@@ -320,6 +320,38 @@ async fn server_and_overload_errors_map_to_unavailable_with_retry_after() {
             message: None
         }
     );
+}
+
+#[test]
+fn decodes_anthropic_error_messages() {
+    assert_eq!(
+        decode_anthropic_error(
+            r#" { "type": "error", "error": { "type": "invalid_request_error", "message": "credit balance is too low" }, "request_id": "req_123" } "#,
+        ),
+        Some("credit balance is too low".to_owned()),
+    );
+    assert_eq!(
+        decode_anthropic_error(
+            r#"{"type":"error","error":{"type":"overloaded_error","message":"Overloaded"}}"#
+        ),
+        Some("Overloaded".to_owned()),
+    );
+
+    for body in [
+        "",
+        "not json",
+        "null",
+        "{}",
+        r#"{"error":{"message":"missing envelope type"}}"#,
+        r#"{"type":"message","error":{"message":"wrong envelope type"}}"#,
+        r#"{"type":"error"}"#,
+        r#"{"type":"error","error":{}}"#,
+        r#"{"type":"error","error":{"message":123}}"#,
+        r#"{"type":"error","error":"not an object"}"#,
+        r#"{"message":"top-level"}"#,
+    ] {
+        assert_eq!(decode_anthropic_error(body), None, "{body}");
+    }
 }
 
 #[tokio::test]

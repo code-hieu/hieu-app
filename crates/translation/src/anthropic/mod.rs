@@ -141,6 +141,29 @@ struct AnthropicContentBlock {
     text: Option<String>,
 }
 
+#[derive(Deserialize)]
+struct AnthropicErrorEnvelope {
+    #[serde(rename = "type")]
+    kind: String,
+    #[serde(default)]
+    error: Option<AnthropicErrorDetails>,
+}
+
+#[derive(Deserialize)]
+struct AnthropicErrorDetails {
+    #[serde(default)]
+    message: Option<String>,
+}
+
+#[allow(dead_code)] // Used once adapters attach provider messages on all error paths.
+fn decode_anthropic_error(body: &str) -> Option<String> {
+    let envelope: AnthropicErrorEnvelope = serde_json::from_str(body).ok()?;
+    if envelope.kind != "error" {
+        return None;
+    }
+    envelope.error?.message
+}
+
 /// Service for the Anthropic Messages API.
 pub struct AnthropicService {
     client: reqwest::Client,
