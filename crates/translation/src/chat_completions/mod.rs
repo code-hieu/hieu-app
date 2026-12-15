@@ -1,9 +1,9 @@
 use std::fmt;
 
-use reqwest::{StatusCode, Url, header::HeaderMap};
+use reqwest::{Url, header::HeaderMap};
 use serde::{Deserialize, Serialize};
 
-use crate::http::{map_reqwest_error, retry_after};
+use crate::http::{map_reqwest_error, provider_message, retry_after};
 use crate::response::parse_translation_json;
 use crate::{
     REQUEST_TIMEOUT, TranslationError, TranslationFuture, TranslationRequest, TranslationResponse,
@@ -200,31 +200,6 @@ impl ChatCompletionsService {
             .ok_or(TranslationError::InvalidResponse)?;
         parse_translation_json(&content)
     }
-}
-
-fn provider_message(status: StatusCode, body: &str) -> String {
-    let message = serde_json::from_str::<serde_json::Value>(body)
-        .ok()
-        .and_then(|value| {
-            value
-                .get("error")?
-                .get("message")?
-                .as_str()
-                .map(str::to_owned)
-        })
-        .unwrap_or_else(|| body.to_owned());
-    let message = message.trim();
-    if message.is_empty() {
-        return format!("HTTP {}", status.as_u16());
-    }
-
-    const MAX_CHARS: usize = 200;
-    let mut chars = message.chars();
-    let mut truncated: String = chars.by_ref().take(MAX_CHARS).collect();
-    if chars.next().is_some() {
-        truncated.push('…');
-    }
-    truncated
 }
 
 impl TranslationService for ChatCompletionsService {

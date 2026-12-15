@@ -1,6 +1,6 @@
 use std::time::{Duration, SystemTime};
 
-use reqwest::header::RETRY_AFTER;
+use reqwest::{StatusCode, header::RETRY_AFTER};
 
 use crate::TranslationError;
 
@@ -30,4 +30,30 @@ pub(crate) fn parse_retry_after(value: &str, now: SystemTime) -> Option<Duration
     }
     let date = httpdate::parse_http_date(value).ok()?;
     Some(date.duration_since(now).unwrap_or(Duration::ZERO))
+}
+
+/// Extracts and truncates a provider message without leaking request data.
+pub(crate) fn provider_message(status: StatusCode, body: &str) -> String {
+    let message = serde_json::from_str::<serde_json::Value>(body)
+        .ok()
+        .and_then(|value| {
+            value
+                .get("error")?
+                .get("message")?
+                .as_str()
+                .map(str::to_owned)
+        })
+        .unwrap_or_else(|| body.to_owned());
+    let message = message.trim();
+    if message.is_empty() {
+        return format!("HTTP {}", status.as_u16());
+    }
+
+    const MAX_CHARS: usize = 200;
+    let mut chars = message.chars();
+    let mut truncated: String = chars.by_ref().take(MAX_CHARS).collect();
+    if chars.next().is_some() {
+        truncated.push('…');
+    }
+    truncated
 }

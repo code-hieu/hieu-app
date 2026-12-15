@@ -1,7 +1,9 @@
+use std::time::Duration;
+
 use reqwest::header::{HeaderMap, HeaderValue};
 use serde_json::json;
 
-use crate::{TranslationRequest, TranslationService};
+use crate::{TranslationError, TranslationRequest, TranslationResponse, TranslationService};
 
 use super::{AnthropicConfig, AnthropicService};
 
@@ -199,4 +201,182 @@ async fn send_omits_api_key_without_config_and_lets_extra_headers_override() {
         .await
         .unwrap();
     overridden.assert_async().await;
+}
+
+async fn error_for(status: usize, headers: &[(&str, &str)], body: &str) -> TranslationError {
+    let mut server = mockito::Server::new_async().await;
+    let url = format!("{}/v1/messages", server.url()).parse().unwrap();
+    let service = AnthropicService::new(AnthropicConfig::new(url, "claude-model", 2048));
+    let request_body = service.request_body(&sample_request());
+    let mut mock = server
+        .mock("POST", "/v1/messages")
+        .with_status(status)
+        .with_body(body);
+    for &(name, value) in headers {
+        mock = mock.with_header(name, value);
+    }
+    let mock = mock.create_async().await;
+
+    let response = service.send(&request_body).await.unwrap();
+    let error = service.check_status(response).await.unwrap_err();
+    mock.assert_async().await;
+    error
+}
+
+async fn parse_for(body: &str) -> Result<TranslationResponse, TranslationError> {
+    let mut server = mockito::Server::new_async().await;
+    let url = format!("{}/v1/messages", server.url()).parse().unwrap();
+    let service = AnthropicService::new(AnthropicConfig::new(url, "claude-model", 2048));
+    let request_body = service.request_body(&sample_request());
+    let mock = server
+        .mock("POST", "/v1/messages")
+        .with_status(200)
+        .with_body(body)
+        .create_async()
+        .await;
+
+    let response = service.send(&request_body).await.unwrap();
+    let response = service.check_status(response).await.unwrap();
+    let result = service.parse_response(response).await;
+    mock.assert_async().await;
+    result
+}
+
+#[tokio::test]
+async fn authentication_and_rejected_statuses_map_to_their_errors() {
+    for status in [401, 403] {
+        assert_eq!(
+            error_for(status, &[], "").await,
+            TranslationError::Authentication
+        );
+    }
+    for status in [400, 404, 413, 422] {
+        assert_eq!(error_for(status, &[], "").await, TranslationError::Rejected);
+    }
+}
+
+#[tokio::test]
+async fn rate_limits_use_the_retry_after_header_when_present() {
+    assert_eq!(
+        error_for(429, &[("retry-after", "7")], "").await,
+        TranslationError::RateLimited {
+            retry_after: Some(Duration::from_secs(7)),
+        }
+    );
+    assert_eq!(
+        error_for(429, &[], "").await,
+        TranslationError::RateLimited { retry_after: None }
+    );
+}
+
+#[tokio::test]
+async fn server_and_overload_errors_map_to_unavailable_with_retry_after() {
+    for status in [500, 503, 529] {
+        assert_eq!(
+            error_for(status, &[], "").await,
+            TranslationError::Unavailable { retry_after: None }
+        );
+    }
+    assert_eq!(
+        error_for(529, &[("retry-after", "12")], "").await,
+        TranslationError::Unavailable {
+            retry_after: Some(Duration::from_secs(12)),
+        }
+    );
+}
+
+#[tokio::test]
+async fn other_errors_use_sanitized_and_truncated_provider_messages() {
+    assert_eq!(
+        error_for(
+            418,
+            &[],
+            r#"{"type":"error","error":{"type":"teapot","message":"  explicit provider message  "}}"#,
+        )
+        .await,
+        TranslationError::Provider("explicit provider message".to_owned()),
+    );
+    let long_body = "x".repeat(250);
+    let TranslationError::Provider(message) = error_for(418, &[], &long_body).await else {
+        panic!("expected a provider error");
+    };
+    assert_eq!(message.chars().count(), 201);
+    assert!(message.ends_with('…'));
+}
+
+#[tokio::test]
+async fn parses_text_blocks_into_a_translation_response() {
+    let body = json!({
+        "id": "msg_1",
+        "type": "message",
+        "role": "assistant",
+        "content": [
+            {"type": "thinking", "thinking": "reasoning"},
+            {"type": "text", "text": "{\"translation\":"},
+            {"type": "text", "text": "\"très joli 🌸\"}"},
+        ],
+        "stop_reason": "end_turn",
+        "usage": {"input_tokens": 10, "output_tokens": 5},
+    });
+    let response = parse_for(&body.to_string()).await.unwrap();
+
+    assert_eq!(response.translation, "très joli 🌸");
+}
+
+#[tokio::test]
+async fn translates_end_to_end_through_the_service() {
+    let mut server = mockito::Server::new_async().await;
+    let url = format!("{}/v1/messages", server.url()).parse().unwrap();
+    let mut config = AnthropicConfig::new(url, "claude-model", 2048);
+    config.api_key = Some("secret".to_owned());
+    let service = AnthropicService::new(config);
+    let mock = server
+        .mock("POST", "/v1/messages")
+        .match_header("x-api-key", "secret")
+        .with_status(200)
+        .with_body(
+            json!({
+                "content": [{"type": "text", "text": "{\"translation\":\"joli\"}"}],
+                "stop_reason": "end_turn",
+            })
+            .to_string(),
+        )
+        .create_async()
+        .await;
+
+    let response = service.translate(&sample_request()).await.unwrap();
+
+    assert_eq!(response.translation, "joli");
+    mock.assert_async().await;
+}
+
+#[tokio::test]
+async fn malformed_provider_responses_map_to_invalid_response() {
+    let cases = [
+        "not json",
+        "{}",
+        r#"{"content":[],"stop_reason":"end_turn"}"#,
+        r#"{"content":[{"type":"thinking","thinking":"x"}],"stop_reason":"end_turn"}"#,
+        r#"{"content":[{"type":"text","text":"not json"}],"stop_reason":"end_turn"}"#,
+        r#"{"content":[{"type":"text","text":null}],"stop_reason":"end_turn"}"#,
+        r#"{"content":[{"type":"text","text":"{\"translation\":\"   \"}"}],"stop_reason":"end_turn"}"#,
+        r#"{"content":[{"type":"text","text":"{\"wrong\":\"ok\"}"}],"stop_reason":"end_turn"}"#,
+    ];
+    for body in cases {
+        assert_eq!(
+            parse_for(body).await,
+            Err(TranslationError::InvalidResponse),
+            "body: {body}",
+        );
+    }
+}
+
+#[tokio::test]
+async fn refusals_map_to_blocked() {
+    for body in [
+        r#"{"content":[],"stop_reason":"refusal"}"#,
+        r#"{"content":[{"type":"text","text":"{\"translation\":\"no\"}"}],"stop_reason":"refusal"}"#,
+    ] {
+        assert_eq!(parse_for(body).await, Err(TranslationError::Blocked));
+    }
 }

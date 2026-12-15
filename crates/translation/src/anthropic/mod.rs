@@ -1,11 +1,13 @@
 use std::fmt;
 
 use reqwest::{Url, header::HeaderMap};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
-use crate::http::map_reqwest_error;
+use crate::http::{map_reqwest_error, provider_message, retry_after};
+use crate::response::parse_translation_json;
 use crate::{
-    REQUEST_TIMEOUT, TranslationError, TranslationFuture, TranslationRequest, TranslationService,
+    REQUEST_TIMEOUT, TranslationError, TranslationFuture, TranslationRequest, TranslationResponse,
+    TranslationService,
 };
 
 #[cfg(test)]
@@ -80,6 +82,22 @@ struct AnthropicMessage {
     content: String,
 }
 
+#[derive(Deserialize)]
+struct AnthropicResponse {
+    #[serde(default)]
+    content: Vec<AnthropicContentBlock>,
+    #[serde(default)]
+    stop_reason: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct AnthropicContentBlock {
+    #[serde(rename = "type")]
+    kind: String,
+    #[serde(default)]
+    text: Option<String>,
+}
+
 /// Service for the Anthropic Messages API.
 pub struct AnthropicService {
     client: reqwest::Client,
@@ -139,6 +157,54 @@ impl AnthropicService {
             .await
             .map_err(map_reqwest_error)
     }
+
+    async fn check_status(
+        &self,
+        response: reqwest::Response,
+    ) -> Result<reqwest::Response, TranslationError> {
+        let status = response.status();
+        if status.is_success() {
+            return Ok(response);
+        }
+
+        let error = match status.as_u16() {
+            401 | 403 => TranslationError::Authentication,
+            400 | 404 | 413 | 422 => TranslationError::Rejected,
+            429 => TranslationError::RateLimited {
+                retry_after: retry_after(&response),
+            },
+            500..=599 => TranslationError::Unavailable {
+                retry_after: retry_after(&response),
+            },
+            _ => {
+                let body = response.text().await.unwrap_or_default();
+                TranslationError::Provider(provider_message(status, &body))
+            }
+        };
+        Err(error)
+    }
+
+    async fn parse_response(
+        &self,
+        response: reqwest::Response,
+    ) -> Result<TranslationResponse, TranslationError> {
+        let body = response.text().await.map_err(map_reqwest_error)?;
+        let response: AnthropicResponse =
+            serde_json::from_str(&body).map_err(|_| TranslationError::InvalidResponse)?;
+        if matches!(
+            response.stop_reason.as_deref(),
+            Some("refusal" | "content_filter")
+        ) {
+            return Err(TranslationError::Blocked);
+        }
+        let text = response
+            .content
+            .into_iter()
+            .filter(|block| block.kind == "text")
+            .filter_map(|block| block.text)
+            .collect::<String>();
+        parse_translation_json(&text)
+    }
 }
 
 impl TranslationService for AnthropicService {
@@ -153,8 +219,9 @@ impl TranslationService for AnthropicService {
     fn translate<'a>(&'a self, request: &'a TranslationRequest) -> TranslationFuture<'a> {
         Box::pin(async move {
             let body = self.request_body(request);
-            let _response = self.send(&body).await?;
-            todo!("anthropic response parsing is not implemented yet")
+            let response = self.send(&body).await?;
+            let response = self.check_status(response).await?;
+            self.parse_response(response).await
         })
     }
 }
