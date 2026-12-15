@@ -1,8 +1,9 @@
 use std::fmt;
 
-use reqwest::{Url, header::HeaderMap};
+use reqwest::header::HeaderMap;
 use serde::{Deserialize, Serialize};
 
+use crate::endpoint::EndpointTemplate;
 use crate::http::{map_reqwest_error, provider_error_message, retry_after};
 use crate::response::parse_translation_json;
 use crate::{
@@ -20,24 +21,17 @@ const ANTHROPIC_VERSION_HEADER: &str = "anthropic-version";
 /// Configuration for the Anthropic Messages API.
 #[derive(Clone)]
 pub struct AnthropicConfig {
-    /// Full endpoint URL, typically ending in `/v1/messages`.
-    pub endpoint: Url,
-    /// Model identifier understood by Anthropic.
-    pub model: String,
-    /// Optional API key sent in the `x-api-key` header.
-    pub api_key: Option<String>,
-    /// Additional headers merged into every request.
-    pub extra_headers: HeaderMap,
-    /// Maximum number of output tokens. Anthropic requires this field.
-    pub max_tokens: u32,
-    /// Sampling temperature. `None` omits the field from the request.
-    pub temperature: Option<f32>,
-    /// Value sent in the `anthropic-version` header.
-    pub anthropic_version: String,
+    endpoint: EndpointTemplate,
+    model: String,
+    api_key: Option<String>,
+    extra_headers: HeaderMap,
+    max_tokens: u32,
+    temperature: Option<f32>,
+    anthropic_version: String,
 }
 
 impl AnthropicConfig {
-    pub fn new(endpoint: Url, model: impl Into<String>, max_tokens: u32) -> Self {
+    pub fn new(endpoint: EndpointTemplate, model: impl Into<String>, max_tokens: u32) -> Self {
         Self {
             endpoint,
             model: model.into(),
@@ -47,6 +41,55 @@ impl AnthropicConfig {
             temperature: Some(0.0),
             anthropic_version: DEFAULT_ANTHROPIC_VERSION.to_owned(),
         }
+    }
+
+    pub fn with_api_key(mut self, api_key: impl Into<String>) -> Self {
+        self.api_key = Some(api_key.into());
+        self
+    }
+
+    pub fn with_extra_headers(mut self, extra_headers: HeaderMap) -> Self {
+        self.extra_headers = extra_headers;
+        self
+    }
+
+    pub fn with_temperature(mut self, temperature: f32) -> Self {
+        self.temperature = Some(temperature);
+        self
+    }
+
+    pub fn without_temperature(mut self) -> Self {
+        self.temperature = None;
+        self
+    }
+
+    pub fn with_anthropic_version(mut self, anthropic_version: impl Into<String>) -> Self {
+        self.anthropic_version = anthropic_version.into();
+        self
+    }
+
+    pub fn endpoint(&self) -> &EndpointTemplate {
+        &self.endpoint
+    }
+
+    pub fn model(&self) -> &str {
+        &self.model
+    }
+
+    pub fn extra_headers(&self) -> &HeaderMap {
+        &self.extra_headers
+    }
+
+    pub fn max_tokens(&self) -> u32 {
+        self.max_tokens
+    }
+
+    pub fn temperature(&self) -> Option<f32> {
+        self.temperature
+    }
+
+    pub fn anthropic_version(&self) -> &str {
+        &self.anthropic_version
     }
 }
 
@@ -138,7 +181,8 @@ impl AnthropicService {
         &self,
         body: &AnthropicRequestBody,
     ) -> Result<reqwest::Response, TranslationError> {
-        let mut builder = self.client.post(self.config.endpoint.clone()).json(body);
+        let endpoint = self.config.endpoint.resolve(&self.config.model);
+        let mut builder = self.client.post(endpoint).json(body);
         if let Some(api_key) = self.config.api_key.as_deref()
             && !self.config.extra_headers.contains_key(API_KEY_HEADER)
         {

@@ -3,12 +3,18 @@ use std::time::Duration;
 use reqwest::header::{HeaderMap, HeaderValue};
 use serde_json::json;
 
-use crate::{TranslationError, TranslationRequest, TranslationResponse, TranslationService};
+use crate::{
+    EndpointTemplate, TranslationError, TranslationRequest, TranslationResponse, TranslationService,
+};
 
 use super::{AnthropicConfig, AnthropicService};
 
-fn endpoint() -> reqwest::Url {
-    "https://api.anthropic.com/v1/messages".parse().unwrap()
+fn endpoint() -> EndpointTemplate {
+    EndpointTemplate::parse("https://api.anthropic.com/v1/messages").unwrap()
+}
+
+fn mock_endpoint(server: &mockito::Server) -> EndpointTemplate {
+    EndpointTemplate::parse(&format!("{}/v1/messages", server.url())).unwrap()
 }
 
 fn sample_request() -> TranslationRequest {
@@ -26,28 +32,23 @@ fn sample_request() -> TranslationRequest {
 fn new_uses_the_supplied_max_tokens_and_api_defaults() {
     let config = AnthropicConfig::new(endpoint(), "claude-test", 2048);
 
-    assert_eq!(config.endpoint, endpoint());
-    assert_eq!(config.model, "claude-test");
+    assert_eq!(config.endpoint(), &endpoint());
+    assert_eq!(config.model(), "claude-test");
     assert_eq!(config.api_key, None);
-    assert!(config.extra_headers.is_empty());
-    assert_eq!(config.max_tokens, 2048);
-    assert_eq!(config.temperature, Some(0.0));
-    assert_eq!(config.anthropic_version, "2023-06-01");
+    assert!(config.extra_headers().is_empty());
+    assert_eq!(config.max_tokens(), 2048);
+    assert_eq!(config.temperature(), Some(0.0));
+    assert_eq!(config.anthropic_version(), "2023-06-01");
 }
 
 #[test]
 fn debug_redacts_secrets_and_header_values() {
     let mut extra_headers = HeaderMap::new();
     extra_headers.insert("x-secret-header", HeaderValue::from_static("header-secret"));
-    let config = AnthropicConfig {
-        endpoint: endpoint(),
-        model: "model".to_owned(),
-        api_key: Some("api-secret".to_owned()),
-        extra_headers,
-        max_tokens: 256,
-        temperature: Some(0.25),
-        anthropic_version: "2023-06-01".to_owned(),
-    };
+    let config = AnthropicConfig::new(endpoint(), "model", 256)
+        .with_api_key("api-secret")
+        .with_extra_headers(extra_headers)
+        .with_temperature(0.25);
 
     let debug = format!("{config:?}");
 
@@ -78,8 +79,8 @@ fn service_reports_provider_and_configured_model() {
 
     assert_eq!(service.provider(), "anthropic");
     assert_eq!(service.model(), "claude-model");
-    assert_eq!(service.config().endpoint, endpoint());
-    assert_eq!(service.config().max_tokens, 2048);
+    assert_eq!(service.config().endpoint(), &endpoint());
+    assert_eq!(service.config().max_tokens(), 2048);
 }
 
 #[test]
@@ -93,8 +94,7 @@ fn service_metadata_is_available_through_dynamic_dispatch() {
 
 #[test]
 fn request_body_contains_model_limit_system_and_user_content() {
-    let mut config = AnthropicConfig::new(endpoint(), "claude-model", 2048);
-    config.temperature = Some(0.25);
+    let config = AnthropicConfig::new(endpoint(), "claude-model", 2048).with_temperature(0.25);
     let service = AnthropicService::new(config);
     let request = sample_request();
     let prompt = request.to_prompt();
@@ -114,8 +114,7 @@ fn request_body_contains_model_limit_system_and_user_content() {
 
 #[test]
 fn request_body_omits_temperature_when_not_configured() {
-    let mut config = AnthropicConfig::new(endpoint(), "claude-model", 2048);
-    config.temperature = None;
+    let config = AnthropicConfig::new(endpoint(), "claude-model", 2048).without_temperature();
     let service = AnthropicService::new(config);
     let body = service.request_body(&sample_request());
 
@@ -128,12 +127,11 @@ fn request_body_omits_temperature_when_not_configured() {
 #[tokio::test]
 async fn send_posts_with_anthropic_headers_and_body() {
     let mut server = mockito::Server::new_async().await;
-    let url = format!("{}/v1/messages", server.url()).parse().unwrap();
-    let mut config = AnthropicConfig::new(url, "claude-model", 2048);
-    config.api_key = Some("api-secret".to_owned());
-    config
-        .extra_headers
-        .insert("x-extra", HeaderValue::from_static("extra-value"));
+    let mut extra_headers = HeaderMap::new();
+    extra_headers.insert("x-extra", HeaderValue::from_static("extra-value"));
+    let config = AnthropicConfig::new(mock_endpoint(&server), "claude-model", 2048)
+        .with_api_key("api-secret")
+        .with_extra_headers(extra_headers);
     let service = AnthropicService::new(config);
     let body = service.request_body(&sample_request());
 
@@ -162,7 +160,7 @@ async fn send_posts_with_anthropic_headers_and_body() {
 #[tokio::test]
 async fn send_omits_api_key_without_config_and_lets_extra_headers_override() {
     let mut server = mockito::Server::new_async().await;
-    let url: reqwest::Url = format!("{}/v1/messages", server.url()).parse().unwrap();
+    let url = mock_endpoint(&server);
 
     let local_config = AnthropicConfig::new(url.clone(), "claude-model", 2048);
     let local_service = AnthropicService::new(local_config);
@@ -178,15 +176,13 @@ async fn send_omits_api_key_without_config_and_lets_extra_headers_override() {
     local_service.send(&body).await.unwrap();
     no_key.assert_async().await;
 
-    let mut override_config = AnthropicConfig::new(url, "claude-model", 2048);
-    override_config.api_key = Some("api-secret".to_owned());
-    override_config.anthropic_version = "2099-01-01".to_owned();
-    override_config
-        .extra_headers
-        .insert("x-api-key", HeaderValue::from_static("explicit-secret"));
-    override_config
-        .extra_headers
-        .insert("anthropic-version", HeaderValue::from_static("2024-01-01"));
+    let mut extra_headers = HeaderMap::new();
+    extra_headers.insert("x-api-key", HeaderValue::from_static("explicit-secret"));
+    extra_headers.insert("anthropic-version", HeaderValue::from_static("2024-01-01"));
+    let override_config = AnthropicConfig::new(url, "claude-model", 2048)
+        .with_api_key("api-secret")
+        .with_anthropic_version("2099-01-01")
+        .with_extra_headers(extra_headers);
     let override_service = AnthropicService::new(override_config);
     let overridden = server
         .mock("POST", "/v1/messages")
@@ -203,9 +199,30 @@ async fn send_omits_api_key_without_config_and_lets_extra_headers_override() {
     overridden.assert_async().await;
 }
 
+#[tokio::test]
+async fn resolves_model_placeholders_in_the_endpoint_before_sending() {
+    let mut server = mockito::Server::new_async().await;
+    let url =
+        EndpointTemplate::parse(&format!("{}/v1/models/{{model}}/messages", server.url())).unwrap();
+    let service = AnthropicService::new(AnthropicConfig::new(url, "claude-model", 2048));
+    let body = service.request_body(&sample_request());
+    let mock = server
+        .mock("POST", "/v1/models/claude-model/messages")
+        .match_body(mockito::Matcher::Json(serde_json::to_value(&body).unwrap()))
+        .with_status(200)
+        .with_body("{}")
+        .expect(1)
+        .create_async()
+        .await;
+
+    service.send(&body).await.unwrap();
+
+    mock.assert_async().await;
+}
+
 async fn error_for(status: usize, headers: &[(&str, &str)], body: &str) -> TranslationError {
     let mut server = mockito::Server::new_async().await;
-    let url = format!("{}/v1/messages", server.url()).parse().unwrap();
+    let url = mock_endpoint(&server);
     let service = AnthropicService::new(AnthropicConfig::new(url, "claude-model", 2048));
     let request_body = service.request_body(&sample_request());
     let mut mock = server
@@ -225,7 +242,7 @@ async fn error_for(status: usize, headers: &[(&str, &str)], body: &str) -> Trans
 
 async fn parse_for(body: &str) -> Result<TranslationResponse, TranslationError> {
     let mut server = mockito::Server::new_async().await;
-    let url = format!("{}/v1/messages", server.url()).parse().unwrap();
+    let url = mock_endpoint(&server);
     let service = AnthropicService::new(AnthropicConfig::new(url, "claude-model", 2048));
     let request_body = service.request_body(&sample_request());
     let mock = server
@@ -341,7 +358,7 @@ async fn connection_failures_map_to_network_errors() {
         let (stream, _) = listener.accept().unwrap();
         drop(stream);
     });
-    let url = format!("http://{addr}/v1/messages").parse().unwrap();
+    let url = EndpointTemplate::parse(&format!("http://{addr}/v1/messages")).unwrap();
     let service = AnthropicService::new(AnthropicConfig::new(url, "claude-model", 2048));
     let body = service.request_body(&sample_request());
 
@@ -363,7 +380,7 @@ async fn request_timeouts_map_to_timeout_errors() {
             b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\n{}",
         );
     });
-    let url = format!("http://{addr}/v1/messages").parse().unwrap();
+    let url = EndpointTemplate::parse(&format!("http://{addr}/v1/messages")).unwrap();
     let config = AnthropicConfig::new(url, "claude-model", 2048);
     let body = AnthropicService::new(config.clone()).request_body(&sample_request());
     let client = reqwest::Client::builder()
@@ -381,9 +398,8 @@ async fn request_timeouts_map_to_timeout_errors() {
 #[tokio::test]
 async fn translates_end_to_end_through_the_service() {
     let mut server = mockito::Server::new_async().await;
-    let url = format!("{}/v1/messages", server.url()).parse().unwrap();
-    let mut config = AnthropicConfig::new(url, "claude-model", 2048);
-    config.api_key = Some("secret".to_owned());
+    let config =
+        AnthropicConfig::new(mock_endpoint(&server), "claude-model", 2048).with_api_key("secret");
     let service = AnthropicService::new(config);
     let mock = server
         .mock("POST", "/v1/messages")

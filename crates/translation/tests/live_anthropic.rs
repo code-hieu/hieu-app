@@ -2,7 +2,8 @@ use std::env;
 
 use document::{Document, LanguageTag, TextOffset, TxtDocument};
 use translation::{
-    AnthropicConfig, AnthropicService, DeadlineService, TranslationRequest, TranslationService,
+    AnthropicConfig, AnthropicService, DeadlineService, EndpointTemplate, TranslationRequest,
+    TranslationService,
 };
 
 fn nonempty_env(name: &str) -> Option<String> {
@@ -45,12 +46,15 @@ async fn translates_a_short_phrase_against_a_live_provider() {
          (optionally ANTHROPIC_URL)"
     );
 
-    let endpoint = nonempty_env("ANTHROPIC_URL")
-        .unwrap_or_else(|| "https://api.anthropic.com/v1/messages".to_owned())
-        .parse()
-        .expect("ANTHROPIC_URL must be a valid URL");
+    let endpoint = EndpointTemplate::parse(
+        &nonempty_env("ANTHROPIC_URL")
+            .unwrap_or_else(|| "https://api.anthropic.com/v1/messages".to_owned()),
+    )
+    .expect("ANTHROPIC_URL must be a valid endpoint template");
     let mut config = AnthropicConfig::new(endpoint, model.unwrap(), 1024);
-    config.api_key = api_key;
+    if let Some(api_key) = api_key {
+        config = config.with_api_key(api_key);
+    }
 
     let service = DeadlineService::new(AnthropicService::new(config));
     let request = selection_request();
