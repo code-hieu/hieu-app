@@ -123,4 +123,15 @@ proptest! {
             raw
         );
     }
+
+    #[test]
+    fn sanitization_is_idempotent(
+        raw in any::<String>(),
+        secrets in proptest::collection::vec(secret(), 0..=3),
+    ) {
+        let secrets: Vec<&str> = secrets.iter().map(String::as_str).collect();
+        let once = ProviderMessage::sanitize(&raw, &secrets);
+        let twice = ProviderMessage::sanitize(once.as_str(), &secrets);
+        prop_assert_eq!(twice.as_str(), once.as_str());
+    }
 }
