@@ -3,7 +3,7 @@ use serde_json::json;
 
 use crate::TranslationError;
 
-use super::parse_translation_json;
+use super::{parse_translation_json, strip_markdown_fence};
 
 #[test]
 fn parses_unfenced_json_with_unicode_and_whitespace() {
@@ -94,5 +94,14 @@ proptest! {
         let parsed = parse_translation_json(&content).unwrap();
 
         prop_assert_eq!(parsed.translation, translation, "content: {:?}", content);
+    }
+
+    #[test]
+    fn unfenced_text_is_not_modified(content in any::<String>()) {
+        let trimmed = content.trim();
+        let fenced = trimmed.starts_with("```") && trimmed.ends_with("```");
+        if !fenced {
+            prop_assert_eq!(strip_markdown_fence(&content), trimmed);
+        }
     }
 }
