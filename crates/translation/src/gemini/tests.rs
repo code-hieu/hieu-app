@@ -7,7 +7,7 @@ use crate::{
     EndpointTemplate, TranslationError, TranslationRequest, TranslationResponse, TranslationService,
 };
 
-use super::{GeminiConfig, GeminiService};
+use super::{GeminiConfig, GeminiService, decode_gemini_error};
 
 fn sample_request() -> TranslationRequest {
     TranslationRequest::new(
@@ -319,6 +319,36 @@ async fn rate_limits_and_server_errors_preserve_retry_after() {
             message: None
         }
     );
+}
+
+#[test]
+fn decodes_gemini_error_messages() {
+    assert_eq!(
+        decode_gemini_error(
+            r#" { "error": { "code": 404, "message": "models/gemini is not found", "status": "NOT_FOUND", "details": [{"@type": "type.googleapis.com/google.rpc.ErrorInfo"}] } } "#,
+        ),
+        Some("models/gemini is not found".to_owned()),
+    );
+    assert_eq!(
+        decode_gemini_error(
+            r#"{"error":{"message":"API key not valid","status":"INVALID_ARGUMENT"}}"#
+        ),
+        Some("API key not valid".to_owned()),
+    );
+
+    for body in [
+        "",
+        "not json",
+        "null",
+        "{}",
+        r#"{"error":null}"#,
+        r#"{"error":{}}"#,
+        r#"{"error":{"message":123}}"#,
+        r#"{"error":"not an object"}"#,
+        r#"{"message":"top-level"}"#,
+    ] {
+        assert_eq!(decode_gemini_error(body), None, "{body}");
+    }
 }
 
 #[tokio::test]

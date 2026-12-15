@@ -169,6 +169,24 @@ struct GeminiResponsePart {
     thought: Option<bool>,
 }
 
+#[derive(Deserialize)]
+struct GeminiErrorEnvelope {
+    #[serde(default)]
+    error: Option<GeminiErrorDetails>,
+}
+
+#[derive(Deserialize)]
+struct GeminiErrorDetails {
+    #[serde(default)]
+    message: Option<String>,
+}
+
+#[allow(dead_code)] // Used once adapters attach provider messages on all error paths.
+fn decode_gemini_error(body: &str) -> Option<String> {
+    let envelope: GeminiErrorEnvelope = serde_json::from_str(body).ok()?;
+    envelope.error?.message
+}
+
 /// Service for Google's Gemini generateContent API.
 pub struct GeminiService {
     client: reqwest::Client,
