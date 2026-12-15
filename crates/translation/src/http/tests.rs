@@ -1,6 +1,9 @@
 use std::time::{Duration, UNIX_EPOCH};
 
-use super::parse_retry_after;
+use proptest::prelude::*;
+use serde_json::json;
+
+use super::{extract_generic_error_message, parse_retry_after};
 
 #[test]
 fn parses_retry_after_seconds_and_invalid_values() {
@@ -23,4 +26,139 @@ fn parses_retry_after_http_dates_relative_to_now() {
         Some(Duration::from_secs(12))
     );
     assert_eq!(parse_retry_after(&past, now), Some(Duration::ZERO));
+}
+
+proptest! {
+    #[test]
+    fn extracts_known_json_error_shapes(message in any::<String>()) {
+        let bodies = [
+            json!({"error": {"message": message.clone()}}),
+            json!({"error": message.clone()}),
+            json!({"message": message.clone()}),
+            json!({"detail": message.clone()}),
+        ];
+        for body in bodies {
+            let body = format!(" \n\t{}\r\n", body);
+            prop_assert_eq!(
+                extract_generic_error_message(&body, None),
+                Some(message.clone()),
+            );
+        }
+    }
+
+    #[test]
+    fn prefers_structured_message_fields(
+        error_message in any::<String>(),
+        error_type in any::<String>(),
+        error_string in any::<String>(),
+        top_message in any::<String>(),
+        detail in any::<String>(),
+    ) {
+        let nested = json!({
+            "error": {"message": error_message.clone(), "type": error_type},
+            "message": top_message.clone(),
+            "detail": detail.clone(),
+        });
+        prop_assert_eq!(
+            extract_generic_error_message(&nested.to_string(), None),
+            Some(error_message),
+        );
+
+        let string_error = json!({
+            "error": error_string.clone(),
+            "message": top_message.clone(),
+            "detail": detail,
+        });
+        prop_assert_eq!(
+            extract_generic_error_message(&string_error.to_string(), None),
+            Some(error_string),
+        );
+
+        let top_level = json!({
+            "error": {"type": error_type},
+            "message": top_message.clone(),
+        });
+        prop_assert_eq!(
+            extract_generic_error_message(&top_level.to_string(), None),
+            Some(top_message),
+        );
+    }
+
+    #[test]
+    fn ignores_unrecognized_json_shapes(
+        text in any::<String>(),
+        number in any::<i64>(),
+    ) {
+        let bodies = [
+            json!(text.clone()),
+            json!([text.clone()]),
+            json!({"unexpected": text.clone(), "code": number}),
+            json!({"error": {"message": number, "type": text.clone()}}),
+            json!({"error": [], "message": number, "detail": number}),
+        ];
+        for body in bodies {
+            prop_assert_eq!(
+                extract_generic_error_message(&body.to_string(), Some("application/json")),
+                None,
+            );
+        }
+    }
+
+    #[test]
+    fn extracts_trimmed_plain_text_without_markup(
+        text in any::<String>(),
+        leading in proptest::sample::select(vec!["", " ", "\n\t"]),
+        trailing in proptest::sample::select(vec!["", " ", "\r\n"]),
+        content_type in proptest::sample::select(vec![
+            None,
+            Some("text/plain"),
+            Some("text/plain; charset=utf-8"),
+        ]),
+    ) {
+        let body = format!("{leading}plain: {text}{trailing}");
+        if text.contains('\0') {
+            prop_assert_eq!(extract_generic_error_message(&body, content_type), None);
+        } else {
+            prop_assert_eq!(
+                extract_generic_error_message(&body, content_type),
+                Some(body.trim().to_owned()),
+            );
+        }
+    }
+
+    #[test]
+    fn rejects_markup_binary_and_blank_bodies(
+        text in any::<String>(),
+        blank in proptest::collection::vec(
+            proptest::sample::select(vec![" ", "\t", "\n", "\r", "\u{3000}", "\u{00a0}"]),
+            0..=16,
+        ).prop_map(|parts| parts.concat()),
+    ) {
+        let plain = format!("plain {text}");
+        for content_type in [
+            "text/html",
+            "TEXT/HTML; charset=utf-8",
+            "application/xhtml+xml",
+            "application/xml",
+            "text/xml",
+        ] {
+            prop_assert_eq!(
+                extract_generic_error_message(&plain, Some(content_type)),
+                None,
+            );
+        }
+        prop_assert_eq!(
+            extract_generic_error_message(&format!("<{text}"), None),
+            None,
+        );
+        prop_assert_eq!(
+            extract_generic_error_message(&format!("plain\0{text}"), Some("text/plain")),
+            None,
+        );
+        prop_assert_eq!(extract_generic_error_message(&blank, None), None);
+        prop_assert_eq!(
+            extract_generic_error_message(&blank, Some("text/plain")),
+            None,
+        );
+    }
 }
