@@ -3,6 +3,7 @@ use std::fmt;
 use reqwest::header::HeaderMap;
 
 use crate::endpoint::EndpointTemplate;
+use crate::{REQUEST_TIMEOUT, TranslationFuture, TranslationRequest, TranslationService};
 
 #[cfg(test)]
 mod tests;
@@ -88,5 +89,45 @@ impl fmt::Debug for GeminiConfig {
             .field("max_output_tokens", &self.max_output_tokens)
             .field("temperature", &self.temperature)
             .finish()
+    }
+}
+
+/// Service for Google's Gemini generateContent API.
+pub struct GeminiService {
+    client: reqwest::Client,
+    config: GeminiConfig,
+}
+
+impl GeminiService {
+    /// Creates a service whose HTTP client times out each request after
+    /// [`REQUEST_TIMEOUT`]. Wrap it in [`crate::DeadlineService`] to bound
+    /// retries too.
+    pub fn new(config: GeminiConfig) -> Self {
+        let client = reqwest::Client::builder()
+            .timeout(REQUEST_TIMEOUT)
+            .build()
+            .expect("failed to build HTTP client");
+        Self { client, config }
+    }
+
+    pub fn config(&self) -> &GeminiConfig {
+        &self.config
+    }
+}
+
+impl TranslationService for GeminiService {
+    fn provider(&self) -> &str {
+        "gemini"
+    }
+
+    fn model(&self) -> &str {
+        &self.config.model
+    }
+
+    fn translate<'a>(&'a self, _request: &'a TranslationRequest) -> TranslationFuture<'a> {
+        Box::pin(async move {
+            let _ = &self.client;
+            todo!("gemini translation is not implemented yet")
+        })
     }
 }

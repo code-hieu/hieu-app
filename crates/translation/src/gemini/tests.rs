@@ -1,8 +1,8 @@
 use reqwest::header::{HeaderMap, HeaderValue};
 
-use crate::EndpointTemplate;
+use crate::{EndpointTemplate, TranslationService};
 
-use super::GeminiConfig;
+use super::{GeminiConfig, GeminiService};
 
 fn endpoint() -> EndpointTemplate {
     EndpointTemplate::parse(
@@ -70,4 +70,23 @@ fn debug_shows_none_when_no_api_key_is_configured() {
 
     assert!(debug.contains("api_key: None"));
     assert!(!debug.contains("[redacted]"));
+}
+
+#[test]
+fn service_reports_provider_and_configured_model() {
+    let config = GeminiConfig::new(endpoint(), "gemini-model");
+    let service = GeminiService::new(config);
+
+    assert_eq!(service.provider(), "gemini");
+    assert_eq!(service.model(), "gemini-model");
+    assert_eq!(service.config().endpoint(), &endpoint());
+}
+
+#[test]
+fn service_metadata_is_available_through_dynamic_dispatch() {
+    let config = GeminiConfig::new(endpoint(), "gemini-model");
+    let service: Box<dyn TranslationService> = Box::new(GeminiService::new(config));
+
+    assert_eq!(service.provider(), "gemini");
+    assert_eq!(service.model(), "gemini-model");
 }
