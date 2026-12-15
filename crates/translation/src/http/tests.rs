@@ -4,7 +4,10 @@ use proptest::prelude::*;
 use reqwest::header::{HeaderMap, HeaderValue};
 use serde_json::json;
 
-use super::{extract_generic_error_message, parse_retry_after, sensitive_values};
+use super::{
+    MAX_ERROR_BODY_BYTES, extract_generic_error_message, parse_retry_after, read_error_body,
+    sensitive_values,
+};
 
 #[test]
 fn parses_retry_after_seconds_and_invalid_values() {
@@ -27,6 +30,35 @@ fn parses_retry_after_http_dates_relative_to_now() {
         Some(Duration::from_secs(12))
     );
     assert_eq!(parse_retry_after(&past, now), Some(Duration::ZERO));
+}
+
+#[tokio::test]
+async fn reads_error_bodies_up_to_the_byte_limit() {
+    let mut server = mockito::Server::new_async().await;
+    let body = "x".repeat(MAX_ERROR_BODY_BYTES + 1024);
+    let mock = server
+        .mock("GET", "/error")
+        .with_status(502)
+        .with_header("content-type", "application/json; charset=utf-8")
+        .with_body(body)
+        .create_async()
+        .await;
+
+    let response = reqwest::Client::new()
+        .get(format!("{}/error", server.url()))
+        .send()
+        .await
+        .unwrap();
+    let error_body = read_error_body(response).await;
+
+    assert_eq!(error_body.status, reqwest::StatusCode::BAD_GATEWAY);
+    assert_eq!(
+        error_body.content_type.as_deref(),
+        Some("application/json; charset=utf-8")
+    );
+    assert_eq!(error_body.body.len(), MAX_ERROR_BODY_BYTES);
+    assert!(error_body.body.bytes().all(|byte| byte == b'x'));
+    mock.assert_async().await;
 }
 
 #[test]

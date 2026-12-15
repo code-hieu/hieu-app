@@ -328,6 +328,19 @@ async fn authentication_and_rejected_statuses_map_to_their_errors() {
 }
 
 #[tokio::test]
+async fn oversized_error_body_is_bounded() {
+    let body = "provider failure ".repeat(10_000);
+    let error = error_for(503, &[], &body).await;
+
+    assert!(matches!(error, TranslationError::Unavailable { .. }));
+    let message = error.message().unwrap();
+    assert_eq!(message.chars().count(), 201);
+    assert!(message.starts_with("provider failure"));
+    assert!(message.ends_with('…'));
+    assert!(!message.chars().any(char::is_control));
+}
+
+#[tokio::test]
 async fn rejected_status_preserves_billing_error_message() {
     let error = error_for(
         400,
