@@ -212,13 +212,15 @@ impl AnthropicService {
         }
 
         let error = match status.as_u16() {
-            401 | 403 => TranslationError::Authentication,
-            400 | 404 | 413 | 422 => TranslationError::Rejected,
+            401 | 403 => TranslationError::Authentication { message: None },
+            400 | 404 | 413 | 422 => TranslationError::Rejected { message: None },
             429 => TranslationError::RateLimited {
                 retry_after: retry_after(&response),
+                message: None,
             },
             500..=599 => TranslationError::Unavailable {
                 retry_after: retry_after(&response),
+                message: None,
             },
             _ => {
                 let body = response.text().await.unwrap_or_default();
@@ -239,7 +241,7 @@ impl AnthropicService {
             response.stop_reason.as_deref(),
             Some("refusal" | "content_filter")
         ) {
-            return Err(TranslationError::Blocked);
+            return Err(TranslationError::Blocked { message: None });
         }
         let text = response
             .content

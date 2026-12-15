@@ -73,7 +73,10 @@ fn ok() -> Result<TranslationResponse, TranslationError> {
 }
 
 fn unavailable() -> Result<TranslationResponse, TranslationError> {
-    Err(TranslationError::Unavailable { retry_after: None })
+    Err(TranslationError::Unavailable {
+        retry_after: None,
+        message: None,
+    })
 }
 
 #[tokio::test(start_paused = true)]
@@ -111,19 +114,28 @@ async fn stops_after_the_configured_attempt_limit() {
 
     assert_eq!(
         result,
-        Err(TranslationError::Unavailable { retry_after: None })
+        Err(TranslationError::Unavailable {
+            retry_after: None,
+            message: None
+        })
     );
     assert_eq!(service.inner.calls(), 3);
 }
 
 #[tokio::test(start_paused = true)]
 async fn does_not_retry_non_retryable_errors() {
-    let inner = ScriptedService::new([Err(TranslationError::Authentication), ok()]);
+    let inner = ScriptedService::new([
+        Err(TranslationError::Authentication { message: None }),
+        ok(),
+    ]);
     let service = RetryingService::new(inner);
 
     let result = service.translate(&request()).await;
 
-    assert_eq!(result, Err(TranslationError::Authentication));
+    assert_eq!(
+        result,
+        Err(TranslationError::Authentication { message: None })
+    );
     assert_eq!(service.inner.calls(), 1);
 }
 
@@ -132,9 +144,11 @@ async fn honors_provider_retry_after_over_backoff_and_clamps_it() {
     let inner = ScriptedService::new([
         Err(TranslationError::RateLimited {
             retry_after: Some(Duration::from_secs(5)),
+            message: None,
         }),
         Err(TranslationError::RateLimited {
             retry_after: Some(Duration::from_secs(3600)),
+            message: None,
         }),
         ok(),
     ]);
@@ -155,9 +169,18 @@ async fn honors_provider_retry_after_over_backoff_and_clamps_it() {
 #[tokio::test(start_paused = true)]
 async fn stops_before_sleeping_past_the_translation_deadline() {
     let inner = ScriptedService::new([
-        Err(TranslationError::RateLimited { retry_after: None }),
-        Err(TranslationError::RateLimited { retry_after: None }),
-        Err(TranslationError::RateLimited { retry_after: None }),
+        Err(TranslationError::RateLimited {
+            retry_after: None,
+            message: None,
+        }),
+        Err(TranslationError::RateLimited {
+            retry_after: None,
+            message: None,
+        }),
+        Err(TranslationError::RateLimited {
+            retry_after: None,
+            message: None,
+        }),
         ok(),
     ]);
     let config = RetryConfig {
@@ -172,7 +195,10 @@ async fn stops_before_sleeping_past_the_translation_deadline() {
 
     assert_eq!(
         result,
-        Err(TranslationError::RateLimited { retry_after: None })
+        Err(TranslationError::RateLimited {
+            retry_after: None,
+            message: None
+        })
     );
     assert_eq!(service.inner.calls(), 3);
     assert_eq!(started.elapsed(), Duration::from_secs(40));
@@ -182,6 +208,7 @@ async fn stops_before_sleeping_past_the_translation_deadline() {
 async fn outer_deadline_cancels_a_retry_sleep() {
     let inner = ScriptedService::new([Err(TranslationError::RateLimited {
         retry_after: Some(Duration::from_secs(20)),
+        message: None,
     })]);
     let retrying = RetryingService::with_config(
         inner,

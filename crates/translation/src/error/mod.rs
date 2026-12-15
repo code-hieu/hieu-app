@@ -1,4 +1,4 @@
-use std::time::Duration;
+use std::{fmt, time::Duration};
 
 use crate::MAX_RETRY_AFTER;
 
@@ -10,25 +10,57 @@ mod tests;
 #[error("translation languages must not be undetermined")]
 pub struct InvalidLanguagePair;
 
+/// A sanitized, untrusted-provider message intended for plain-text display.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProviderMessage(String);
+
+impl ProviderMessage {
+    pub(crate) fn from_sanitized(message: String) -> Self {
+        Self(message)
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl AsRef<str> for ProviderMessage {
+    fn as_ref(&self) -> &str {
+        &self.0
+    }
+}
+
+impl fmt::Display for ProviderMessage {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
 /// The reason a translation could not be produced.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[non_exhaustive]
 pub enum TranslationError {
     /// The provider rejected the request as malformed or unsupported.
     #[error("translation request was rejected")]
-    Rejected,
+    Rejected { message: Option<ProviderMessage> },
     /// The provider rejected the configured credentials.
     #[error("authentication failed")]
-    Authentication,
+    Authentication { message: Option<ProviderMessage> },
     /// The provider refused to translate the content.
     #[error("provider blocked the translation")]
-    Blocked,
+    Blocked { message: Option<ProviderMessage> },
     /// The provider asked the caller to slow down.
     #[error("rate limited")]
-    RateLimited { retry_after: Option<Duration> },
+    RateLimited {
+        retry_after: Option<Duration>,
+        message: Option<ProviderMessage>,
+    },
     /// The provider is temporarily unable to serve requests.
     #[error("provider is unavailable")]
-    Unavailable { retry_after: Option<Duration> },
+    Unavailable {
+        retry_after: Option<Duration>,
+        message: Option<ProviderMessage>,
+    },
     /// The request exceeded the provider's time limit.
     #[error("request timed out")]
     Timeout,
@@ -40,7 +72,7 @@ pub enum TranslationError {
     InvalidResponse,
     /// An otherwise unclassified provider error.
     #[error("provider error: {0}")]
-    Provider(String),
+    Provider(ProviderMessage),
 }
 
 impl TranslationError {
@@ -52,6 +84,19 @@ impl TranslationError {
         )
     }
 
+    /// Returns a sanitized provider-supplied message, if one is available.
+    pub fn message(&self) -> Option<&str> {
+        match self {
+            Self::Rejected { message }
+            | Self::Authentication { message }
+            | Self::Blocked { message }
+            | Self::RateLimited { message, .. }
+            | Self::Unavailable { message, .. } => message.as_ref().map(ProviderMessage::as_str),
+            Self::Provider(message) => Some(message.as_str()),
+            Self::Timeout | Self::Network | Self::InvalidResponse => None,
+        }
+    }
+
     /// Returns the provider's suggested delay before retrying, capped at
     /// [`MAX_RETRY_AFTER`].
     ///
@@ -59,11 +104,12 @@ impl TranslationError {
     /// delay. [`crate::TRANSLATION_DEADLINE`] bounds the total time spent
     /// across attempts.
     pub fn retry_after(&self) -> Option<Duration> {
-        match self {
-            Self::RateLimited { retry_after } | Self::Unavailable { retry_after } => {
-                retry_after.map(|delay| delay.min(MAX_RETRY_AFTER))
+        let retry_after = match self {
+            Self::RateLimited { retry_after, .. } | Self::Unavailable { retry_after, .. } => {
+                *retry_after
             }
             _ => None,
-        }
+        };
+        retry_after.map(|delay| delay.min(MAX_RETRY_AFTER))
     }
 }

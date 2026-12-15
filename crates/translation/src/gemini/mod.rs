@@ -237,13 +237,15 @@ impl GeminiService {
         }
 
         let error = match status.as_u16() {
-            401 | 403 => TranslationError::Authentication,
-            400 | 404 | 422 => TranslationError::Rejected,
+            401 | 403 => TranslationError::Authentication { message: None },
+            400 | 404 | 422 => TranslationError::Rejected { message: None },
             429 => TranslationError::RateLimited {
                 retry_after: retry_after(&response),
+                message: None,
             },
             500..=599 => TranslationError::Unavailable {
                 retry_after: retry_after(&response),
+                message: None,
             },
             _ => {
                 let body = response.text().await.unwrap_or_default();
@@ -268,7 +270,7 @@ impl GeminiService {
             && !reason.is_empty()
             && reason != "BLOCK_REASON_UNSPECIFIED"
         {
-            return Err(TranslationError::Blocked);
+            return Err(TranslationError::Blocked { message: None });
         }
 
         let candidate = response
@@ -283,7 +285,7 @@ impl GeminiService {
             Some(
                 "SAFETY" | "RECITATION" | "BLOCKLIST" | "PROHIBITED_CONTENT" | "SPII"
                 | "IMAGE_SAFETY",
-            ) => return Err(TranslationError::Blocked),
+            ) => return Err(TranslationError::Blocked { message: None }),
             _ => {}
         }
 

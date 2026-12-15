@@ -4,7 +4,8 @@ use reqwest::header::{HeaderMap, HeaderValue};
 use serde_json::json;
 
 use crate::{
-    EndpointTemplate, TranslationError, TranslationRequest, TranslationResponse, TranslationService,
+    EndpointTemplate, ProviderMessage, TranslationError, TranslationRequest, TranslationResponse,
+    TranslationService,
 };
 
 use super::{AnthropicConfig, AnthropicService};
@@ -264,11 +265,14 @@ async fn authentication_and_rejected_statuses_map_to_their_errors() {
     for status in [401, 403] {
         assert_eq!(
             error_for(status, &[], "").await,
-            TranslationError::Authentication
+            TranslationError::Authentication { message: None }
         );
     }
     for status in [400, 404, 413, 422] {
-        assert_eq!(error_for(status, &[], "").await, TranslationError::Rejected);
+        assert_eq!(
+            error_for(status, &[], "").await,
+            TranslationError::Rejected { message: None }
+        );
     }
 }
 
@@ -278,11 +282,15 @@ async fn rate_limits_use_the_retry_after_header_when_present() {
         error_for(429, &[("retry-after", "7")], "").await,
         TranslationError::RateLimited {
             retry_after: Some(Duration::from_secs(7)),
+            message: None
         }
     );
     assert_eq!(
         error_for(429, &[], "").await,
-        TranslationError::RateLimited { retry_after: None }
+        TranslationError::RateLimited {
+            retry_after: None,
+            message: None
+        }
     );
 
     let date_header =
@@ -291,8 +299,7 @@ async fn rate_limits_use_the_retry_after_header_when_present() {
     assert!(matches!(
         error,
         TranslationError::RateLimited {
-            retry_after: Some(delay),
-        } if delay > Duration::from_secs(30) && delay <= Duration::from_secs(60)
+            retry_after: Some(delay), message: None } if delay > Duration::from_secs(30) && delay <= Duration::from_secs(60)
     ));
 }
 
@@ -301,13 +308,17 @@ async fn server_and_overload_errors_map_to_unavailable_with_retry_after() {
     for status in [500, 503, 529] {
         assert_eq!(
             error_for(status, &[], "").await,
-            TranslationError::Unavailable { retry_after: None }
+            TranslationError::Unavailable {
+                retry_after: None,
+                message: None
+            }
         );
     }
     assert_eq!(
         error_for(529, &[("retry-after", "12")], "").await,
         TranslationError::Unavailable {
             retry_after: Some(Duration::from_secs(12)),
+            message: None
         }
     );
 }
@@ -321,14 +332,14 @@ async fn other_errors_use_sanitized_and_truncated_provider_messages() {
             r#"{"type":"error","error":{"type":"teapot","message":"  explicit provider message  "}}"#,
         )
         .await,
-        TranslationError::Provider("explicit provider message".to_owned()),
+        TranslationError::Provider(ProviderMessage::from_sanitized("explicit provider message".to_owned())),
     );
     let long_body = "x".repeat(250);
     let TranslationError::Provider(message) = error_for(418, &[], &long_body).await else {
         panic!("expected a provider error");
     };
-    assert_eq!(message.chars().count(), 201);
-    assert!(message.ends_with('…'));
+    assert_eq!(message.as_str().chars().count(), 201);
+    assert!(message.as_str().ends_with('…'));
 }
 
 #[tokio::test]
@@ -450,6 +461,9 @@ async fn refusals_map_to_blocked() {
         r#"{"content":[],"stop_reason":"refusal"}"#,
         r#"{"content":[{"type":"text","text":"{\"translation\":\"no\"}"}],"stop_reason":"refusal"}"#,
     ] {
-        assert_eq!(parse_for(body).await, Err(TranslationError::Blocked));
+        assert_eq!(
+            parse_for(body).await,
+            Err(TranslationError::Blocked { message: None })
+        );
     }
 }

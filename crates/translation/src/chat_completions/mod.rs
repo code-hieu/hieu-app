@@ -190,13 +190,15 @@ impl ChatCompletionsService {
         }
 
         let error = match status.as_u16() {
-            401 | 403 => TranslationError::Authentication,
-            400 | 404 | 422 => TranslationError::Rejected,
+            401 | 403 => TranslationError::Authentication { message: None },
+            400 | 404 | 422 => TranslationError::Rejected { message: None },
             429 => TranslationError::RateLimited {
                 retry_after: retry_after(&response),
+                message: None,
             },
             500..=599 => TranslationError::Unavailable {
                 retry_after: retry_after(&response),
+                message: None,
             },
             _ => {
                 let body = response.text().await.unwrap_or_default();
@@ -225,7 +227,7 @@ impl ChatCompletionsService {
                 .as_deref()
                 .is_some_and(|refusal| !refusal.trim().is_empty());
         if filtered {
-            return Err(TranslationError::Blocked);
+            return Err(TranslationError::Blocked { message: None });
         }
         let content = choice
             .message
