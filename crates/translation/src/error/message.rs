@@ -24,13 +24,7 @@ impl ProviderMessage {
             .collect();
         secrets.sort_unstable_by_key(|secret| std::cmp::Reverse(secret.len()));
 
-        let mut text = raw.to_owned();
-        for secret in secrets {
-            text = text.replace(secret, "[redacted]");
-        }
-        text = redact_common_tokens(&text);
-        text = strip_ansi_escapes(&text);
-
+        let text = strip_ansi_escapes(raw);
         let general_category = CodePointMapData::<GeneralCategory>::new();
         let mut cleaned = String::with_capacity(text.len());
         let mut pending_space = false;
@@ -49,6 +43,11 @@ impl ProviderMessage {
                 cleaned.push(character);
             }
         }
+
+        for secret in secrets {
+            cleaned = cleaned.replace(secret, "[redacted]");
+        }
+        cleaned = redact_common_tokens(&cleaned);
 
         let mut characters = cleaned.chars();
         let mut truncated: String = characters
