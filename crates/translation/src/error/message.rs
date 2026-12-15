@@ -1,5 +1,7 @@
 use std::fmt;
 
+use icu_properties::{CodePointMapData, props::GeneralCategory};
+
 const MAX_PROVIDER_MESSAGE_CHARS: usize = 200;
 const COMMON_SECRET_MARKERS: &[&str] = &[
     "Bearer ", "bearer ", "Basic ", "basic ", "AKIA", "ASIA", "sk-", "AIza",
@@ -26,12 +28,15 @@ impl ProviderMessage {
         text = redact_common_tokens(&text);
         text = strip_ansi_escapes(&text);
 
+        let general_category = CodePointMapData::<GeneralCategory>::new();
         let mut cleaned = String::with_capacity(text.len());
         let mut pending_space = false;
         for character in text.chars() {
             if character.is_whitespace() {
                 pending_space = !cleaned.is_empty();
-            } else if character.is_control() || is_format_control(character) {
+            } else if character.is_control()
+                || general_category.get(character) == GeneralCategory::Format
+            {
                 continue;
             } else {
                 if pending_space {
@@ -158,16 +163,4 @@ fn strip_ansi_escapes(text: &str) -> String {
         }
     }
     output
-}
-
-fn is_format_control(character: char) -> bool {
-    matches!(
-        character,
-        '\u{061c}'
-            | '\u{200b}'..='\u{200f}'
-            | '\u{202a}'..='\u{202e}'
-            | '\u{2060}'..='\u{206f}'
-            | '\u{feff}'
-            | '\u{fff9}'..='\u{fffb}'
-    )
 }

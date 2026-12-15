@@ -78,4 +78,7 @@ fn provider_message_is_sanitized_at_construction() {
 
     let short = ProviderMessage::sanitize("bad key: abc", &["", "abc"]);
     assert_eq!(short.as_str(), "bad key: [redacted]");
+
+    let format = ProviderMessage::sanitize("a\u{00ad}\u{200c}b\u{e0020}c", &[]);
+    assert_eq!(format.as_str(), "abc");
 }
