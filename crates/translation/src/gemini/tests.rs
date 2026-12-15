@@ -1,7 +1,11 @@
+use std::time::Duration;
+
 use reqwest::header::{HeaderMap, HeaderValue};
 use serde_json::json;
 
-use crate::{EndpointTemplate, TranslationRequest, TranslationService};
+use crate::{
+    EndpointTemplate, TranslationError, TranslationRequest, TranslationResponse, TranslationService,
+};
 
 use super::{GeminiConfig, GeminiService};
 
@@ -227,4 +231,251 @@ async fn send_omits_api_key_without_config_and_lets_extra_headers_override() {
         .await
         .unwrap();
     overridden.assert_async().await;
+}
+
+async fn error_for(status: usize, headers: &[(&str, &str)], body: &str) -> TranslationError {
+    let mut server = mockito::Server::new_async().await;
+    let url = mock_endpoint(&server);
+    let service = GeminiService::new(GeminiConfig::new(url, "gemini-model"));
+    let request_body = service.request_body(&sample_request());
+    let mut mock = server
+        .mock("POST", "/v1beta/models/gemini-model:generateContent")
+        .with_status(status)
+        .with_body(body);
+    for &(name, value) in headers {
+        mock = mock.with_header(name, value);
+    }
+    let mock = mock.create_async().await;
+
+    let response = service.send(&request_body).await.unwrap();
+    let error = service.check_status(response).await.unwrap_err();
+    mock.assert_async().await;
+    error
+}
+
+async fn parse_for(body: &str) -> Result<TranslationResponse, TranslationError> {
+    let mut server = mockito::Server::new_async().await;
+    let url = mock_endpoint(&server);
+    let service = GeminiService::new(GeminiConfig::new(url, "gemini-model"));
+    let request_body = service.request_body(&sample_request());
+    let mock = server
+        .mock("POST", "/v1beta/models/gemini-model:generateContent")
+        .with_status(200)
+        .with_body(body)
+        .create_async()
+        .await;
+
+    let response = service.send(&request_body).await.unwrap();
+    let response = service.check_status(response).await.unwrap();
+    let result = service.parse_response(response).await;
+    mock.assert_async().await;
+    result
+}
+
+#[tokio::test]
+async fn authentication_and_rejected_statuses_map_to_their_errors() {
+    for status in [401, 403] {
+        assert_eq!(
+            error_for(status, &[], "").await,
+            TranslationError::Authentication
+        );
+    }
+    for status in [400, 404, 422] {
+        assert_eq!(error_for(status, &[], "").await, TranslationError::Rejected);
+    }
+}
+
+#[tokio::test]
+async fn rate_limits_and_server_errors_preserve_retry_after() {
+    assert_eq!(
+        error_for(429, &[("retry-after", "7")], "").await,
+        TranslationError::RateLimited {
+            retry_after: Some(Duration::from_secs(7)),
+        }
+    );
+    let date_header =
+        httpdate::fmt_http_date(std::time::SystemTime::now() + Duration::from_secs(60));
+    let error = error_for(429, &[("retry-after", &date_header)], "").await;
+    assert!(matches!(
+        error,
+        TranslationError::RateLimited {
+            retry_after: Some(delay),
+        } if delay > Duration::from_secs(30) && delay <= Duration::from_secs(60)
+    ));
+    assert_eq!(
+        error_for(503, &[("retry-after", "12")], "").await,
+        TranslationError::Unavailable {
+            retry_after: Some(Duration::from_secs(12)),
+        }
+    );
+    assert_eq!(
+        error_for(500, &[], "").await,
+        TranslationError::Unavailable { retry_after: None }
+    );
+}
+
+#[tokio::test]
+async fn other_errors_use_sanitized_and_truncated_provider_messages() {
+    assert_eq!(
+        error_for(
+            418,
+            &[],
+            r#"{"error":{"code":418,"message":"  explicit provider message  ","status":"TEAPOT"}}"#,
+        )
+        .await,
+        TranslationError::Provider("explicit provider message".to_owned()),
+    );
+    let long_body = "x".repeat(250);
+    let TranslationError::Provider(message) = error_for(418, &[], &long_body).await else {
+        panic!("expected a provider error");
+    };
+    assert_eq!(message.chars().count(), 201);
+    assert!(message.ends_with('…'));
+}
+
+#[tokio::test]
+async fn parses_text_parts_and_skips_thought_parts() {
+    let body = json!({
+        "promptFeedback": {"blockReason": "BLOCK_REASON_UNSPECIFIED"},
+        "candidates": [{
+            "content": {
+                "role": "model",
+                "parts": [
+                    {"text": "ignored reasoning", "thought": true},
+                    {"text": "{\"translation\":"},
+                    {"text": "\"très joli 🌸\"}"},
+                ],
+            },
+            "finishReason": "STOP",
+        }],
+    });
+    let response = parse_for(&body.to_string()).await.unwrap();
+
+    assert_eq!(response.translation, "très joli 🌸");
+}
+
+#[tokio::test]
+async fn translates_end_to_end_through_the_service() {
+    let mut server = mockito::Server::new_async().await;
+    let config = GeminiConfig::new(mock_endpoint(&server), "gemini-model").with_api_key("secret");
+    let service = GeminiService::new(config);
+    let mock = server
+        .mock("POST", "/v1beta/models/gemini-model:generateContent")
+        .match_header("x-goog-api-key", "secret")
+        .with_status(200)
+        .with_body(
+            json!({
+                "candidates": [{
+                    "content": {
+                        "role": "model",
+                        "parts": [{"text": "{\"translation\":\"joli\"}"}],
+                    },
+                    "finishReason": "STOP",
+                }],
+            })
+            .to_string(),
+        )
+        .create_async()
+        .await;
+
+    let response = service.translate(&sample_request()).await.unwrap();
+
+    assert_eq!(response.translation, "joli");
+    mock.assert_async().await;
+}
+
+#[tokio::test]
+async fn blocked_prompts_and_safety_finish_reasons_map_to_blocked() {
+    for body in [
+        r#"{"promptFeedback":{"blockReason":"SAFETY"}}"#,
+        r#"{"candidates":[{"finishReason":"SAFETY"}]}"#,
+        r#"{"candidates":[{"finishReason":"RECITATION"}]}"#,
+        r#"{"candidates":[{"finishReason":"BLOCKLIST"}]}"#,
+        r#"{"candidates":[{"finishReason":"PROHIBITED_CONTENT"}]}"#,
+        r#"{"candidates":[{"finishReason":"SPII"}]}"#,
+        r#"{"candidates":[{"finishReason":"IMAGE_SAFETY"}]}"#,
+        r#"{"candidates":[{"content":{"parts":[{"text":"{\"translation\":\"no\"}"}]},"finishReason":"SAFETY"}]}"#,
+    ] {
+        assert_eq!(
+            parse_for(body).await,
+            Err(TranslationError::Blocked),
+            "body: {body}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn malformed_and_truncated_responses_map_to_invalid_response() {
+    let cases = [
+        "not json",
+        "{}",
+        r#"{"candidates":[]}"#,
+        r#"{"candidates":[{"finishReason":"MAX_TOKENS","content":{"parts":[{"text":"{\"translation\":\"joli\"}"}]}}]}"#,
+        r#"{"candidates":[{"finishReason":"MALFORMED_FUNCTION_CALL"}]}"#,
+        r#"{"candidates":[{"finishReason":"OTHER"}]}"#,
+        r#"{"candidates":[{"finishReason":"STOP"}]}"#,
+        r#"{"candidates":[{"finishReason":"STOP","content":{"parts":[]}}]}"#,
+        r#"{"candidates":[{"finishReason":"STOP","content":{"parts":[{"text":null}]}}]}"#,
+        r#"{"candidates":[{"finishReason":"STOP","content":{"parts":[{"text":"not json"}]}}]}"#,
+        r#"{"candidates":[{"finishReason":"STOP","content":{"parts":[{"text":"{\"translation\":\"   \"}"}]}}]}"#,
+        r#"{"candidates":"oops"}"#,
+    ];
+    for body in cases {
+        assert_eq!(
+            parse_for(body).await,
+            Err(TranslationError::InvalidResponse),
+            "body: {body}",
+        );
+    }
+}
+
+#[tokio::test]
+async fn connection_failures_map_to_network_errors() {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    let server = std::thread::spawn(move || {
+        let (stream, _) = listener.accept().unwrap();
+        drop(stream);
+    });
+    let url = EndpointTemplate::parse(&format!(
+        "http://{addr}/v1beta/models/{{model}}:generateContent"
+    ))
+    .unwrap();
+    let service = GeminiService::new(GeminiConfig::new(url, "gemini-model"));
+    let body = service.request_body(&sample_request());
+
+    let result = service.send(&body).await;
+
+    assert!(matches!(result, Err(TranslationError::Network)));
+    server.join().unwrap();
+}
+
+#[tokio::test]
+async fn request_timeouts_map_to_timeout_errors() {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    let server = std::thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        std::thread::sleep(Duration::from_millis(200));
+        let _ = std::io::Write::write_all(
+            &mut stream,
+            b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\n{}",
+        );
+    });
+    let url = EndpointTemplate::parse(&format!(
+        "http://{addr}/v1beta/models/{{model}}:generateContent"
+    ))
+    .unwrap();
+    let config = GeminiConfig::new(url, "gemini-model");
+    let body = GeminiService::new(config.clone()).request_body(&sample_request());
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_millis(50))
+        .build()
+        .unwrap();
+    let service = GeminiService { client, config };
+
+    let result = service.send(&body).await;
+
+    assert!(matches!(result, Err(TranslationError::Timeout)));
+    server.join().unwrap();
 }

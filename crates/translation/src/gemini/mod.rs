@@ -1,12 +1,14 @@
 use std::fmt;
 
 use reqwest::header::HeaderMap;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use crate::endpoint::EndpointTemplate;
-use crate::http::map_reqwest_error;
+use crate::http::{map_reqwest_error, provider_error_message, retry_after};
+use crate::response::parse_translation_json;
 use crate::{
-    REQUEST_TIMEOUT, TranslationError, TranslationFuture, TranslationRequest, TranslationService,
+    REQUEST_TIMEOUT, TranslationError, TranslationFuture, TranslationRequest, TranslationResponse,
+    TranslationService,
 };
 
 const API_KEY_HEADER: &str = "x-goog-api-key";
@@ -128,6 +130,45 @@ struct GenerationConfig {
     max_output_tokens: Option<u32>,
 }
 
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct GeminiResponse {
+    #[serde(default)]
+    prompt_feedback: Option<PromptFeedback>,
+    #[serde(default)]
+    candidates: Vec<GeminiCandidate>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct PromptFeedback {
+    #[serde(default)]
+    block_reason: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct GeminiCandidate {
+    #[serde(default)]
+    content: Option<GeminiResponseContent>,
+    #[serde(default)]
+    finish_reason: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct GeminiResponseContent {
+    #[serde(default)]
+    parts: Vec<GeminiResponsePart>,
+}
+
+#[derive(Deserialize)]
+struct GeminiResponsePart {
+    #[serde(default)]
+    text: Option<String>,
+    #[serde(default)]
+    thought: Option<bool>,
+}
+
 /// Service for Google's Gemini generateContent API.
 pub struct GeminiService {
     client: reqwest::Client,
@@ -185,6 +226,76 @@ impl GeminiService {
             .await
             .map_err(map_reqwest_error)
     }
+
+    async fn check_status(
+        &self,
+        response: reqwest::Response,
+    ) -> Result<reqwest::Response, TranslationError> {
+        let status = response.status();
+        if status.is_success() {
+            return Ok(response);
+        }
+
+        let error = match status.as_u16() {
+            401 | 403 => TranslationError::Authentication,
+            400 | 404 | 422 => TranslationError::Rejected,
+            429 => TranslationError::RateLimited {
+                retry_after: retry_after(&response),
+            },
+            500..=599 => TranslationError::Unavailable {
+                retry_after: retry_after(&response),
+            },
+            _ => {
+                let body = response.text().await.unwrap_or_default();
+                TranslationError::Provider(provider_error_message(status, &body))
+            }
+        };
+        Err(error)
+    }
+
+    async fn parse_response(
+        &self,
+        response: reqwest::Response,
+    ) -> Result<TranslationResponse, TranslationError> {
+        let body = response.text().await.map_err(map_reqwest_error)?;
+        let response: GeminiResponse =
+            serde_json::from_str(&body).map_err(|_| TranslationError::InvalidResponse)?;
+
+        if let Some(reason) = response
+            .prompt_feedback
+            .as_ref()
+            .and_then(|feedback| feedback.block_reason.as_deref())
+            && !reason.is_empty()
+            && reason != "BLOCK_REASON_UNSPECIFIED"
+        {
+            return Err(TranslationError::Blocked);
+        }
+
+        let candidate = response
+            .candidates
+            .into_iter()
+            .next()
+            .ok_or(TranslationError::InvalidResponse)?;
+        match candidate.finish_reason.as_deref() {
+            Some("MAX_TOKENS" | "MALFORMED_FUNCTION_CALL" | "OTHER") => {
+                return Err(TranslationError::InvalidResponse);
+            }
+            Some(
+                "SAFETY" | "RECITATION" | "BLOCKLIST" | "PROHIBITED_CONTENT" | "SPII"
+                | "IMAGE_SAFETY",
+            ) => return Err(TranslationError::Blocked),
+            _ => {}
+        }
+
+        let content = candidate.content.ok_or(TranslationError::InvalidResponse)?;
+        let text = content
+            .parts
+            .into_iter()
+            .filter(|part| part.thought != Some(true))
+            .filter_map(|part| part.text)
+            .collect::<String>();
+        parse_translation_json(&text)
+    }
 }
 
 impl TranslationService for GeminiService {
@@ -199,8 +310,9 @@ impl TranslationService for GeminiService {
     fn translate<'a>(&'a self, request: &'a TranslationRequest) -> TranslationFuture<'a> {
         Box::pin(async move {
             let body = self.request_body(request);
-            let _response = self.send(&body).await?;
-            todo!("gemini response parsing is not implemented yet")
+            let response = self.send(&body).await?;
+            let response = self.check_status(response).await?;
+            self.parse_response(response).await
         })
     }
 }
