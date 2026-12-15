@@ -65,6 +65,27 @@ fn malformed_or_unclosed_fences_are_invalid_responses() {
     }
 }
 
+fn arbitrary_content() -> impl Strategy<Value = String> {
+    let chunk = prop_oneof![
+        any::<char>().prop_map(|character| character.to_string()),
+        proptest::sample::select(vec![
+            "```",
+            "json",
+            "JSON",
+            "{",
+            "}",
+            "\"translation\"",
+            ":",
+            "\"x\"",
+            "\\",
+            "\n",
+            " ",
+        ])
+        .prop_map(str::to_owned),
+    ];
+    proptest::collection::vec(chunk, 0..40).prop_map(|chunks| chunks.concat())
+}
+
 proptest! {
     #[test]
     fn accepted_fence_wrappers_preserve_the_response(
@@ -128,5 +149,22 @@ proptest! {
             Err(TranslationError::InvalidResponse),
             "content: {:?}", content,
         );
+    }
+
+    #[test]
+    fn arbitrary_content_never_panics_and_preserves_the_error_contract(
+        content in arbitrary_content(),
+    ) {
+        match parse_translation_json(&content) {
+            Ok(response) => prop_assert!(
+                !response.translation.trim().is_empty(),
+                "accepted an empty translation for content: {:?}", content,
+            ),
+            Err(error) => prop_assert_eq!(
+                error,
+                TranslationError::InvalidResponse,
+                "unexpected error for content: {:?}", content,
+            ),
+        }
     }
 }
