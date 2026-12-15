@@ -221,9 +221,24 @@ async fn resolves_model_placeholders_in_the_endpoint_before_sending() {
 }
 
 async fn error_for(status: usize, headers: &[(&str, &str)], body: &str) -> TranslationError {
+    error_for_configured(status, headers, body, None, HeaderMap::new()).await
+}
+
+async fn error_for_configured(
+    status: usize,
+    headers: &[(&str, &str)],
+    body: &str,
+    api_key: Option<&str>,
+    extra_headers: HeaderMap,
+) -> TranslationError {
     let mut server = mockito::Server::new_async().await;
     let url = mock_endpoint(&server);
-    let service = AnthropicService::new(AnthropicConfig::new(url, "claude-model", 2048));
+    let mut config =
+        AnthropicConfig::new(url, "claude-model", 2048).with_extra_headers(extra_headers);
+    if let Some(api_key) = api_key {
+        config = config.with_api_key(api_key);
+    }
+    let service = AnthropicService::new(config);
     let request_body = service.request_body(&sample_request());
     let mut mock = server
         .mock("POST", "/v1/messages")
@@ -238,6 +253,43 @@ async fn error_for(status: usize, headers: &[(&str, &str)], body: &str) -> Trans
     let error = service.check_status(response).await.unwrap_err();
     mock.assert_async().await;
     error
+}
+
+#[tokio::test]
+async fn authentication_error_redacts_configured_secrets() {
+    let mut extra_headers = HeaderMap::new();
+    extra_headers.insert(
+        "X-Custom-Auth",
+        HeaderValue::from_static("anthropic-header-secret"),
+    );
+    extra_headers.insert(
+        "X-Request-Token",
+        HeaderValue::from_static("anthropic-token-secret"),
+    );
+    extra_headers.insert("X-Title", HeaderValue::from_static("Reader"));
+
+    let error = error_for_configured(
+        401,
+        &[],
+        r#"{"type":"error","error":{"type":"authentication_error","message":"Invalid key anthropic-secret-key, header anthropic-header-secret, token anthropic-token-secret for Reader"}}"#,
+        Some("anthropic-secret-key"),
+        extra_headers,
+    )
+    .await;
+
+    assert!(matches!(error, TranslationError::Authentication { .. }));
+    assert_eq!(
+        error.message(),
+        Some("Invalid key [redacted], header [redacted], token [redacted] for Reader")
+    );
+    let message = error.message().unwrap();
+    for secret in [
+        "anthropic-secret-key",
+        "anthropic-header-secret",
+        "anthropic-token-secret",
+    ] {
+        assert!(!message.contains(secret), "leaked {secret:?}");
+    }
 }
 
 async fn parse_for(body: &str) -> Result<TranslationResponse, TranslationError> {

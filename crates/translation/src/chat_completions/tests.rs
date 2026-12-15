@@ -263,9 +263,24 @@ async fn request_timeouts_map_to_timeout_errors() {
 }
 
 async fn error_for(status: usize, headers: &[(&str, &str)], body: &str) -> TranslationError {
+    error_for_configured(status, headers, body, None, HeaderMap::new()).await
+}
+
+async fn error_for_configured(
+    status: usize,
+    headers: &[(&str, &str)],
+    body: &str,
+    api_key: Option<&str>,
+    extra_headers: HeaderMap,
+) -> TranslationError {
     let mut server = mockito::Server::new_async().await;
     let url = mock_endpoint(&server);
-    let service = ChatCompletionsService::new(ChatCompletionsConfig::new(url, "custom-model"));
+    let mut config =
+        ChatCompletionsConfig::new(url, "custom-model").with_extra_headers(extra_headers);
+    if let Some(api_key) = api_key {
+        config = config.with_api_key(api_key);
+    }
+    let service = ChatCompletionsService::new(config);
     let request_body = service.request_body(&sample_request());
     let mut mock = server
         .mock("POST", "/v1/chat/completions")
@@ -280,6 +295,44 @@ async fn error_for(status: usize, headers: &[(&str, &str)], body: &str) -> Trans
     let error = service.check_status(response).await.unwrap_err();
     mock.assert_async().await;
     error
+}
+
+#[tokio::test]
+async fn authentication_error_redacts_configured_secrets() {
+    let mut extra_headers = HeaderMap::new();
+    extra_headers.insert(
+        "X-Custom-Auth",
+        HeaderValue::from_static("chat-header-secret"),
+    );
+    extra_headers.insert(
+        "X-Request-Token",
+        HeaderValue::from_static("chat-token-secret"),
+    );
+    extra_headers.insert(
+        "HTTP-Referer",
+        HeaderValue::from_static("https://reader.example"),
+    );
+
+    let error = error_for_configured(
+        401,
+        &[],
+        r#"{"error":{"message":"Invalid key chat-secret-key, header chat-header-secret, token chat-token-secret at https://reader.example","type":"authentication_error"}}"#,
+        Some("chat-secret-key"),
+        extra_headers,
+    )
+    .await;
+
+    assert!(matches!(error, TranslationError::Authentication { .. }));
+    assert_eq!(
+        error.message(),
+        Some(
+            "Invalid key [redacted], header [redacted], token [redacted] at https://reader.example"
+        )
+    );
+    let message = error.message().unwrap();
+    for secret in ["chat-secret-key", "chat-header-secret", "chat-token-secret"] {
+        assert!(!message.contains(secret), "leaked {secret:?}");
+    }
 }
 
 #[tokio::test]

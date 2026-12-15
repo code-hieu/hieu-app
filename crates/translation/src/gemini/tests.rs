@@ -234,9 +234,23 @@ async fn send_omits_api_key_without_config_and_lets_extra_headers_override() {
 }
 
 async fn error_for(status: usize, headers: &[(&str, &str)], body: &str) -> TranslationError {
+    error_for_configured(status, headers, body, None, HeaderMap::new()).await
+}
+
+async fn error_for_configured(
+    status: usize,
+    headers: &[(&str, &str)],
+    body: &str,
+    api_key: Option<&str>,
+    extra_headers: HeaderMap,
+) -> TranslationError {
     let mut server = mockito::Server::new_async().await;
     let url = mock_endpoint(&server);
-    let service = GeminiService::new(GeminiConfig::new(url, "gemini-model"));
+    let mut config = GeminiConfig::new(url, "gemini-model").with_extra_headers(extra_headers);
+    if let Some(api_key) = api_key {
+        config = config.with_api_key(api_key);
+    }
+    let service = GeminiService::new(config);
     let request_body = service.request_body(&sample_request());
     let mut mock = server
         .mock("POST", "/v1beta/models/gemini-model:generateContent")
@@ -251,6 +265,43 @@ async fn error_for(status: usize, headers: &[(&str, &str)], body: &str) -> Trans
     let error = service.check_status(response).await.unwrap_err();
     mock.assert_async().await;
     error
+}
+
+#[tokio::test]
+async fn authentication_error_redacts_configured_secrets() {
+    let mut extra_headers = HeaderMap::new();
+    extra_headers.insert(
+        "X-Custom-Auth",
+        HeaderValue::from_static("gemini-header-secret"),
+    );
+    extra_headers.insert(
+        "X-Request-Token",
+        HeaderValue::from_static("gemini-token-secret"),
+    );
+    extra_headers.insert("X-Title", HeaderValue::from_static("Reader"));
+
+    let error = error_for_configured(
+        401,
+        &[],
+        r#"{"error":{"code":401,"message":"Invalid key gemini-secret-key, header gemini-header-secret, token gemini-token-secret for Reader","status":"UNAUTHENTICATED"}}"#,
+        Some("gemini-secret-key"),
+        extra_headers,
+    )
+    .await;
+
+    assert!(matches!(error, TranslationError::Authentication { .. }));
+    assert_eq!(
+        error.message(),
+        Some("Invalid key [redacted], header [redacted], token [redacted] for Reader")
+    );
+    let message = error.message().unwrap();
+    for secret in [
+        "gemini-secret-key",
+        "gemini-header-secret",
+        "gemini-token-secret",
+    ] {
+        assert!(!message.contains(secret), "leaked {secret:?}");
+    }
 }
 
 async fn parse_for(body: &str) -> Result<TranslationResponse, TranslationError> {
