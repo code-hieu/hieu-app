@@ -14,7 +14,7 @@ test-backend:
 
 # Run all opt-in live provider smoke tests from .env.
 test-live:
-    cargo test -p translation --locked --test live_chat_completions --test live_anthropic -- --ignored --nocapture
+    cargo test -p translation --locked --test live_chat_completions --test live_anthropic --test live_gemini -- --ignored --nocapture
 
 # Type-check the frontend and run its test script if configured.
 test-frontend:
