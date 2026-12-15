@@ -119,6 +119,34 @@ struct CompletionMessage {
     refusal: Option<String>,
 }
 
+#[derive(Deserialize)]
+struct ChatCompletionsErrorEnvelope {
+    #[serde(default)]
+    error: Option<ChatCompletionsError>,
+}
+
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum ChatCompletionsError {
+    Object(ChatCompletionsErrorDetails),
+    Message(String),
+}
+
+#[derive(Deserialize)]
+struct ChatCompletionsErrorDetails {
+    #[serde(default)]
+    message: Option<String>,
+}
+
+#[allow(dead_code)] // Used once adapters attach provider messages on all error paths.
+fn decode_chat_completions_error(body: &str) -> Option<String> {
+    let envelope: ChatCompletionsErrorEnvelope = serde_json::from_str(body).ok()?;
+    match envelope.error? {
+        ChatCompletionsError::Object(details) => details.message,
+        ChatCompletionsError::Message(message) => Some(message),
+    }
+}
+
 /// Service for endpoints exposing OpenAI-compatible chat completions.
 pub struct ChatCompletionsService {
     client: reqwest::Client,

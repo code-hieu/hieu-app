@@ -7,7 +7,7 @@ use crate::{
     EndpointTemplate, TranslationError, TranslationRequest, TranslationResponse, TranslationService,
 };
 
-use super::{ChatCompletionsConfig, ChatCompletionsService};
+use super::{ChatCompletionsConfig, ChatCompletionsService, decode_chat_completions_error};
 
 fn endpoint() -> EndpointTemplate {
     EndpointTemplate::parse("https://api.openai.com/v1/chat/completions").unwrap()
@@ -360,6 +360,34 @@ async fn server_errors_map_to_unavailable_with_retry_after_when_present() {
             message: None
         }
     );
+}
+
+#[test]
+fn decodes_chat_completions_error_messages() {
+    assert_eq!(
+        decode_chat_completions_error(
+            r#" { "error": { "message": "model not found", "type": "invalid_request_error", "param": null, "code": "model_not_found" } } "#,
+        ),
+        Some("model not found".to_owned()),
+    );
+    assert_eq!(
+        decode_chat_completions_error(r#"{"error":"model not found"}"#),
+        Some("model not found".to_owned()),
+    );
+
+    for body in [
+        "",
+        "not json",
+        "null",
+        "{}",
+        r#"{"error":null}"#,
+        r#"{"error":{}}"#,
+        r#"{"error":{"message":123}}"#,
+        r#"{"error":[]}"#,
+        r#"{"message":"top-level"}"#,
+    ] {
+        assert_eq!(decode_chat_completions_error(body), None, "{body}");
+    }
 }
 
 #[tokio::test]
