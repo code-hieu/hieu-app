@@ -1,9 +1,10 @@
 use std::time::{Duration, UNIX_EPOCH};
 
 use proptest::prelude::*;
+use reqwest::header::{HeaderMap, HeaderValue};
 use serde_json::json;
 
-use super::{extract_generic_error_message, parse_retry_after};
+use super::{extract_generic_error_message, parse_retry_after, sensitive_values};
 
 #[test]
 fn parses_retry_after_seconds_and_invalid_values() {
@@ -26,6 +27,64 @@ fn parses_retry_after_http_dates_relative_to_now() {
         Some(Duration::from_secs(12))
     );
     assert_eq!(parse_retry_after(&past, now), Some(Duration::ZERO));
+}
+
+#[test]
+fn collects_configured_sensitive_values() {
+    let mut headers = HeaderMap::new();
+    headers.insert(
+        "Authorization",
+        HeaderValue::from_static("Bearer header-token"),
+    );
+    headers.insert(
+        "Proxy-Authorization",
+        HeaderValue::from_static("Basic proxy-secret"),
+    );
+    headers.insert("X-API-Key", HeaderValue::from_static("x-api-key-secret"));
+    headers.insert(
+        "X-Goog-Api-Key",
+        HeaderValue::from_static("goog-key-secret"),
+    );
+    headers.insert(
+        "X-Custom-Auth",
+        HeaderValue::from_static("custom-auth-secret"),
+    );
+    headers.insert(
+        "X-Session-Token",
+        HeaderValue::from_static("session-token-secret"),
+    );
+    headers.insert("X-Client-Secret", HeaderValue::from_static("client-secret"));
+    headers.insert(
+        "X-Credential-Id",
+        HeaderValue::from_static("credential-secret"),
+    );
+    headers.insert("X-Binary-Key", HeaderValue::from_bytes(&[0xff]).unwrap());
+    headers.insert(
+        "HTTP-Referer",
+        HeaderValue::from_static("https://example.com"),
+    );
+    headers.insert("X-Title", HeaderValue::from_static("Hieu"));
+    headers.insert("OpenAI-Organization", HeaderValue::from_static("org-123"));
+
+    let values = sensitive_values(Some("configured-api-key"), &headers);
+    for expected in [
+        "configured-api-key",
+        "Bearer header-token",
+        "Basic proxy-secret",
+        "x-api-key-secret",
+        "goog-key-secret",
+        "custom-auth-secret",
+        "session-token-secret",
+        "client-secret",
+        "credential-secret",
+    ] {
+        assert!(values.contains(&expected), "missing {expected:?}");
+    }
+    for omitted in ["https://example.com", "Hieu", "org-123"] {
+        assert!(!values.contains(&omitted), "unexpected {omitted:?}");
+    }
+    assert_eq!(values.len(), 9);
+    assert_eq!(sensitive_values(None, &headers).len(), 8);
 }
 
 proptest! {
