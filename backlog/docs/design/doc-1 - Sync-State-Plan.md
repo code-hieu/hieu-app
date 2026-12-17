@@ -1,3 +1,10 @@
+---
+id: doc-1
+title: Sync State Plan
+type: specification
+created_date: '2026-12-17T07:40:15Z'
+updated_date: '2026-12-17T07:41:40Z'
+---
 # Sync State Plan
 
 For LWW fields, compare `(lamport_counter, event_hash)` lexicographically as unsigned values; the highest version wins. Wall-clock timestamps are informational only and never determine merge ordering.
