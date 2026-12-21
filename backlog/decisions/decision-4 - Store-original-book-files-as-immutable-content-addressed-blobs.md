@@ -1,4 +1,5 @@
 ---
+updated_date: '2026-12-21T10:30:02Z'
 id: decision-4
 title: Store original book files as immutable content-addressed blobs
 date: '2026-12-17T07:45:36Z'
@@ -13,13 +14,13 @@ Books are imported or copied across devices and may be transferred while synchro
 ## Decision
 
 <!-- SECTION:DECISION:BEGIN -->
-Address original EPUB and TXT bytes by their SHA-256 content hash, store each blob once and immutably in SQLite, deduplicate identical content, and verify hashes on storage, retrieval, and transfer. Keep parsed plaintext, source maps, segmentation spans, thumbnails, and other derived caches device-local and rebuildable.
+Address original EPUB and TXT bytes by their SHA-256 content hash, use that same SHA-256 as the book identity (BookId), store each blob once and immutably in SQLite, deduplicate identical content, and verify hashes on storage, retrieval, and transfer. Identical bytes imported independently on different devices therefore refer to the same book and share its settings and translations. Keep parsed plaintext, source maps, segmentation spans, thumbnails, and other derived caches device-local and rebuildable.
 <!-- SECTION:DECISION:END -->
 
 ## Consequences
 
 <!-- SECTION:CONSEQUENCES:BEGIN -->
-Blob transfer is deduplicated, verifiable, and conflict-free; deletion needs reference tracking and garbage collection; storage abstractions can later use server object storage or filesystem caches; extractor changes require cache rebuilds rather than synced migrations.
+Blob transfer is deduplicated, verifiable, and conflict-free; offline duplicate imports converge to one book and shared translation history; exact-byte identity means different editions or re-encoded files are distinct books and need a higher-level work grouping if desired; deletion needs reference tracking and garbage collection; storage abstractions can later use server object storage or filesystem caches; extractor changes require cache rebuilds rather than synced migrations.
 <!-- SECTION:CONSEQUENCES:END -->
 
 ## Alternatives

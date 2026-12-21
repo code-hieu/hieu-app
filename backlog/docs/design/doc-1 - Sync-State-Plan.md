@@ -3,7 +3,7 @@ id: doc-1
 title: Sync State Plan
 type: specification
 created_date: '2026-12-17T07:40:15Z'
-updated_date: '2026-12-17T07:41:40Z'
+updated_date: '2026-12-21T10:29:57Z'
 ---
 # Sync State Plan
 
@@ -15,8 +15,8 @@ For LWW fields, compare `(lamport_counter, event_hash)` lexicographically as uns
 | Device display name and platform label | Per device | LWW per field with `(lamport_counter, event_hash)` |
 | Device last-seen metadata | Per device | Informational LWW metadata; never used for conflict ordering |
 | Book blob (original EPUB/TXT bytes) | Per book / content-addressed | Immutable content-addressed blob by SHA-256; identical hashes deduplicate; transfer and verify bytes |
-| Book record (book ID, blob hash, format, import metadata) | Per book / library | Unique book ID; immutable creation data; deletion via tombstone |
-| Book deletion and restore | Per book | Tombstone/restore register or delete operation resolved deterministically; explicit restore creates a newer version |
+| Book record (content-derived book ID = SHA-256 of original bytes, format, import metadata) | Per book / library | BookId is the blob SHA-256; identical bytes imported on different devices are the same book; immutable creation data; deletion via tombstone |
+| Book deletion and restore | Per book | Tombstone/restore register resolved deterministically; deleting hides the book; explicit restore or re-import of the same content writes a newer visibility version; translations remain keyed to the content-derived book ID until a GC policy removes them |
 | Derived book metadata (title, author, language parsed from blob) | Per book | Derived locally from the blob; not synced separately |
 | Book metadata overrides (user title, cover, etc.) | Per book | LWW per field with `(lamport_counter, event_hash)` |
 | Book settings (source-language override, default target language, book-specific layout/reading settings) | Per book | LWW per setting key with `(lamport_counter, event_hash)` |
@@ -25,7 +25,7 @@ For LWW fields, compare `(lamport_counter, event_hash)` lexicographically as uns
 | Explicit bookmarks (anchor, label, color) | Per book | Unique-ID set; add/remove via tombstones; LWW per field for mutable labels/colors |
 | Highlights, annotations, and notes (future) | Per book | Unique-ID set with tombstones and anchored ranges; LWW per field for content/style |
 | Library collections, shelves, tags, favorites, and manual order (if added) | Per library | Unique-ID sets with tombstones; LWW per membership/order field |
-| Translations (keyed by book ID, source and target languages, source text; optionally context hash/anchor) | Per book, language pair, and source text | Per-key LWW register of `Option<Translation>` with `(lamport_counter, event_hash)`; create/replace stores `Some`, delete stores `None`; losing updates remain in event history |
+| Translations (keyed by content-derived book ID, source and target languages, source text; optionally context hash/anchor) | Per book, language pair, and source text | Per-key LWW register of `Option<Translation>` with `(lamport_counter, event_hash)`; create/replace stores `Some`, delete stores `None`; losing updates remain in event history |
 | Translation provenance and metadata (provider, model, prompt version, manual-edit flag) | Per translation | LWW per mutable field with `(lamport_counter, event_hash)`; immutable provenance can remain creation data |
 | Translation-service profile metadata (provider type, endpoint, model, non-secret options, display name) | Per provider profile / library | LWW per field with `(lamport_counter, event_hash)`; device-specific endpoint overrides may remain local |
 | Translation-service credentials and API keys | Per user/library or device-local | Not synced in plaintext event log; default device-local; optional client-side-encrypted secret vault with separate key management and rotation |
