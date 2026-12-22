@@ -1,4 +1,4 @@
-//! Book state, identity, and change events.
+//! Document state, identity, and change events.
 
 use std::fmt;
 
@@ -7,7 +7,7 @@ use sha2::{Digest, Sha256};
 #[cfg(test)]
 mod tests;
 
-/// SHA-256 hash of a book's original content bytes.
+/// SHA-256 hash of a document's original content bytes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct ContentHash([u8; 32]);
 
@@ -43,12 +43,12 @@ impl fmt::Display for ContentHash {
     }
 }
 
-/// Stable identity for a book, derived from its original content hash.
+/// Stable identity for a document, derived from its original content hash.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub struct BookId(ContentHash);
+pub struct DocumentId(ContentHash);
 
-impl BookId {
-    /// Derives a book ID by hashing the original book bytes.
+impl DocumentId {
+    /// Derives a document ID by hashing the original document bytes.
     pub fn from_content(content: &[u8]) -> Self {
         Self(ContentHash::sha256(content))
     }
@@ -58,13 +58,13 @@ impl BookId {
     }
 }
 
-impl From<ContentHash> for BookId {
+impl From<ContentHash> for DocumentId {
     fn from(hash: ContentHash) -> Self {
         Self(hash)
     }
 }
 
-impl fmt::Display for BookId {
+impl fmt::Display for DocumentId {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         self.0.fmt(formatter)
     }

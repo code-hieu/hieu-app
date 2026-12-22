@@ -1,4 +1,5 @@
 ---
+updated_date: '2026-12-22T10:56:32Z'
 id: decision-8
 title: Merge translations as keyed LWW Option registers
 date: '2026-12-17T07:46:15Z'
@@ -7,7 +8,7 @@ status: accepted
 ## Context
 
 <!-- SECTION:CONTEXT:BEGIN -->
-Translations are keyed by book, language pair, and source text; users create, replace, and delete translations while offline. Separate delete and create operations can race and resurrect or hide a newer replacement.
+Translations are keyed by document, language pair, and source text; users create, replace, and delete translations while offline. Separate delete and create operations can race and resurrect or hide a newer replacement.
 <!-- SECTION:CONTEXT:END -->
 
 ## Decision

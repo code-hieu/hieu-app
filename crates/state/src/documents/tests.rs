@@ -1,4 +1,4 @@
-use super::{BookId, ContentHash};
+use super::{ContentHash, DocumentId};
 
 #[test]
 fn content_hash_matches_sha256_test_vector() {
@@ -11,15 +11,18 @@ fn content_hash_matches_sha256_test_vector() {
 }
 
 #[test]
-fn book_id_is_derived_from_content_hash() {
-    let hash = ContentHash::sha256(b"book bytes");
-    let book_id = BookId::from_content(b"book bytes");
+fn document_id_is_derived_from_content_hash() {
+    let hash = ContentHash::sha256(b"document bytes");
+    let document_id = DocumentId::from_content(b"document bytes");
 
-    assert_eq!(book_id, BookId::from(hash));
-    assert_eq!(book_id.content_hash(), hash);
-    assert_eq!(book_id.to_string(), hash.to_string());
-    assert_eq!(book_id, BookId::from_content(b"book bytes"));
-    assert_ne!(book_id, BookId::from_content(b"other book bytes"));
+    assert_eq!(document_id, DocumentId::from(hash));
+    assert_eq!(document_id.content_hash(), hash);
+    assert_eq!(document_id.to_string(), hash.to_string());
+    assert_eq!(document_id, DocumentId::from_content(b"document bytes"));
+    assert_ne!(
+        document_id,
+        DocumentId::from_content(b"other document bytes")
+    );
 }
 
 #[test]

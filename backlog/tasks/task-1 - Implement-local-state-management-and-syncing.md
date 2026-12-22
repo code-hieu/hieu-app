@@ -4,7 +4,7 @@ title: Implement local state management and syncing
 status: In Progress
 assignee: []
 created_date: '2026-12-17T07:35:49Z'
-updated_date: '2026-12-21T10:20:52Z'
+updated_date: '2026-12-22T10:56:32Z'
 labels: []
 dependencies: []
 documentation:
@@ -16,7 +16,7 @@ ordinal: 1000
 ## Description
 
 <!-- SECTION:DESCRIPTION:BEGIN -->
-The app needs an offline-first local store for books, reading state, translations, settings, and device/service configuration that converges across devices and can share the same sync engine between Android (primary target), desktop, future iOS clients, a central server, and future peer-to-peer transports. The state catalog and per-field merge policies are recorded in the Sync State Plan design doc.
+The app needs an offline-first local store for documents, reading state, translations, settings, and device/service configuration that converges across devices and can share the same sync engine between Android (primary target), desktop, future iOS clients, a central server, and future peer-to-peer transports. The state catalog and per-field merge policies are recorded in the Sync State Plan design doc.
 <!-- SECTION:DESCRIPTION:END -->
 
 ## Acceptance Criteria

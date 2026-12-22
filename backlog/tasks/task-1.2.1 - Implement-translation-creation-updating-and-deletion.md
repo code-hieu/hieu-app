@@ -4,7 +4,7 @@ title: Implement translation creation, updating, and deletion
 status: To Do
 assignee: []
 created_date: '2026-12-21T10:23:19Z'
-updated_date: '2026-12-21T10:30:06Z'
+updated_date: '2026-12-22T10:56:33Z'
 labels: []
 dependencies: []
 parent_task_id: TASK-1.2
@@ -15,12 +15,12 @@ ordinal: 7000
 ## Description
 
 <!-- SECTION:DESCRIPTION:BEGIN -->
-Implement the core translation state operations using keyed LWW Option registers: key translations by content-derived book ID, language pair, and source text (deciding context-key handling as needed), create or replace a translation with Some, delete with None, include provenance and manual-edit metadata, and materialize the current state from events.
+Implement the core translation state operations using keyed LWW Option registers: key translations by content-derived document ID, language pair, and source text (deciding context-key handling as needed), create or replace a translation with Some, delete with None, include provenance and manual-edit metadata, and materialize the current state from events.
 <!-- SECTION:DESCRIPTION:END -->
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 Translations can be created, replaced, and deleted through domain events using the content-derived book ID, language pair, source text key, and Option register representation.
+- [ ] #1 Translations can be created, replaced, and deleted through domain events using the content-derived document ID, language pair, source text key, and Option register representation.
 - [ ] #2 Create and replace store a keyed Some value; delete stores an equivalent None update that prevents resurrection by older replicas.
 - [ ] #3 Concurrent replacements and deletions converge deterministically using Lamport counter and event hash ordering, with losing updates retained in event history.
 - [ ] #4 Provenance and manual-edit metadata are represented without overwriting newer translation content.

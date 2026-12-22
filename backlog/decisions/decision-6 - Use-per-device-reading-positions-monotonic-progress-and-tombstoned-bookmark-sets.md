@@ -1,4 +1,5 @@
 ---
+updated_date: '2026-12-22T10:56:32Z'
 id: decision-6
 title: >-
   Use per-device reading positions, monotonic progress, and tombstoned bookmark
@@ -15,7 +16,7 @@ Reading position updates are frequent and inherently device-contextual. A global
 ## Decision
 
 <!-- SECTION:DECISION:BEGIN -->
-Store last-read positions as a per-book, per-device map where each device owns its own value; resume locally and offer other device positions as suggestions. Store furthest-read as a monotonic maximum over ordered source anchors. Store explicit bookmarks and future highlights or notes as unique-ID sets with tombstones and LWW for mutable fields. Commit reading positions on deliberate navigation settle or leaving the reader, while explicit temporary preview modes do not commit. Do not use wall-clock time to select position winners.
+Store last-read positions as a per-document, per-device map where each device owns its own value; resume locally and offer other device positions as suggestions. Store furthest-read as a monotonic maximum over ordered source anchors. Store explicit bookmarks and future highlights or notes as unique-ID sets with tombstones and LWW for mutable fields. Commit reading positions on deliberate navigation settle or leaving the reader, while explicit temporary preview modes do not commit. Do not use wall-clock time to select position winners.
 <!-- SECTION:DECISION:END -->
 
 ## Consequences
