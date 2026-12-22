@@ -2,3 +2,5 @@
 
 mod documents;
 mod translations;
+
+pub use documents::{BookId, ContentHash};
