@@ -2,7 +2,7 @@ use std::cmp::Ordering;
 
 use proptest::prelude::*;
 
-use crate::{LanguageTag, txt::TxtDocument};
+use crate::{ExtractedDocument, LanguageTag, txt::TxtDocument};
 
 use super::archive::tests::{book, book_with_metadata, spine_order_book};
 use super::cfi::{CfiPath, EpubCfi, IdAssertion, Offset, Step};
@@ -362,6 +362,237 @@ fn generated_location() -> impl Strategy<Value = EpubLocation> {
         .prop_map(|(package, content, offset, document_offset)| {
             cfi_location(package, content, offset, document_offset)
         })
+}
+
+fn extract_body(body: &str) -> ExtractedDocument<EpubDocument> {
+    let xhtml = format!(r#"<html xmlns="{XHTML_NS}"><body>{body}</body></html>"#);
+    let bytes = book(
+        r#"<item id="main" href="main.xhtml" media-type="application/xhtml+xml"/>"#,
+        r#"<itemref idref="main"/>"#,
+        &[("OPS/package/main.xhtml", xhtml.as_bytes())],
+    );
+    EpubDocument::new(bytes).extract().unwrap()
+}
+
+#[test]
+fn spec_case_inline_boundaries_generate_ordered_cfis() {
+    let extracted = extract_body("<p><em>Read</em><span> </span><strong>this</strong> next</p>");
+    let map = &extracted.source_map;
+    assert_eq!(extracted.plaintext, "Read this next");
+
+    let end_read = cfi_location(
+        vec![test_step(6), test_step(2)],
+        vec![test_step(2), test_step(2), test_step(2), test_step(1)],
+        Some(4),
+        4,
+    );
+    let start_span_space = cfi_location(
+        vec![test_step(6), test_step(2)],
+        vec![test_step(2), test_step(2), test_step(4), test_step(1)],
+        Some(0),
+        4,
+    );
+    let end_span_space = cfi_location(
+        vec![test_step(6), test_step(2)],
+        vec![test_step(2), test_step(2), test_step(4), test_step(1)],
+        Some(1),
+        5,
+    );
+    let start_this = cfi_location(
+        vec![test_step(6), test_step(2)],
+        vec![test_step(2), test_step(2), test_step(6), test_step(1)],
+        Some(0),
+        5,
+    );
+
+    assert_eq!(end_read.cfi.to_string(), "epubcfi(/6/2!/2/2/2/1:4)");
+    assert_eq!(start_span_space.cfi.to_string(), "epubcfi(/6/2!/2/2/4/1:0)");
+    assert_eq!(start_this.cfi.to_string(), "epubcfi(/6/2!/2/2/6/1:0)");
+    assert_eq!(
+        map.get_text_offsets(end_read.clone()),
+        (Some(TextOffset(4)), Some(TextOffset(4)))
+    );
+    assert_eq!(
+        map.get_text_offsets(start_span_space.clone()),
+        (Some(TextOffset(4)), Some(TextOffset(4)))
+    );
+    assert_eq!(
+        map.get_text_offsets(end_span_space.clone()),
+        (Some(TextOffset(5)), Some(TextOffset(5)))
+    );
+    assert_eq!(
+        map.get_text_offsets(start_this.clone()),
+        (Some(TextOffset(5)), Some(TextOffset(5)))
+    );
+    assert!(end_read < start_span_space);
+    assert!(end_span_space < start_this);
+}
+
+#[test]
+fn spec_case_comments_and_processing_instructions_share_one_character_chunk() {
+    let extracted = extract_body("<p>alpha<!--x-->beta<?pi data?>gamma</p>");
+    let map = &extracted.source_map;
+    assert_eq!(extracted.plaintext, "alphabetagamma");
+
+    let location_at = |utf16_offset: u32, document_offset: usize| {
+        cfi_location(
+            vec![test_step(6), test_step(2)],
+            vec![test_step(2), test_step(2), test_step(1)],
+            Some(utf16_offset),
+            document_offset,
+        )
+    };
+
+    let at_5 = location_at(5, 5);
+    let at_9 = location_at(9, 9);
+    assert_eq!(at_5.cfi.to_string(), "epubcfi(/6/2!/2/2/1:5)");
+    assert_eq!(at_9.cfi.to_string(), "epubcfi(/6/2!/2/2/1:9)");
+    assert_eq!(
+        map.get_source_locations(TextOffset(5)),
+        (Some(at_5.clone()), Some(at_5.clone()))
+    );
+    assert_eq!(
+        map.get_source_locations(TextOffset(9)),
+        (Some(at_9.clone()), Some(at_9.clone()))
+    );
+    assert_eq!(
+        map.get_text_offsets(location_at(0, 0)),
+        (Some(TextOffset(0)), Some(TextOffset(0)))
+    );
+    assert_eq!(
+        map.get_text_offsets(location_at(14, 14)),
+        (Some(TextOffset(14)), Some(TextOffset(14)))
+    );
+    assert_eq!(at_5, location_at(5, 5));
+    assert_eq!(at_9, location_at(9, 9));
+}
+
+#[test]
+fn spec_case_spine_boundaries_order_by_package_steps() {
+    let bytes = book(
+        r#"<item id="first" href="first.xhtml" media-type="application/xhtml+xml"/>
+           <item id="second" href="second.xhtml" media-type="application/xhtml+xml"/>"#,
+        r#"<itemref idref="first"/><itemref idref="second"/>"#,
+        &[
+            ("OPS/package/first.xhtml", b"<html><body>A</body></html>"),
+            ("OPS/package/second.xhtml", b"<html><body>B</body></html>"),
+        ],
+    );
+    let extracted = EpubDocument::new(bytes).extract().unwrap();
+    let map = &extracted.source_map;
+    assert_eq!(extracted.plaintext, "A\n\nB");
+
+    let first_end = cfi_location(
+        vec![test_step(6), test_step(2)],
+        vec![test_step(2), test_step(1)],
+        Some(1),
+        1,
+    );
+    let second_start = cfi_location(
+        vec![test_step(6), test_step(4)],
+        vec![test_step(2), test_step(1)],
+        Some(0),
+        1,
+    );
+    assert_eq!(first_end.cfi.to_string(), "epubcfi(/6/2!/2/1:1)");
+    assert_eq!(second_start.cfi.to_string(), "epubcfi(/6/4!/2/1:0)");
+    assert_eq!(
+        map.get_source_locations(TextOffset(2)),
+        (Some(first_end.clone()), Some(second_start.clone()))
+    );
+    assert!(first_end < second_start);
+}
+
+#[test]
+fn spec_case_hidden_content_advances_offsets_and_chunk_indices() {
+    let extracted = extract_body(r#"<span hidden="hidden"><em>deep</em>text</span>visible"#);
+    let map = &extracted.source_map;
+    assert_eq!(extracted.plaintext, "visible");
+
+    let start = cfi_location(
+        vec![test_step(6), test_step(2)],
+        vec![test_step(2), test_step(3)],
+        Some(0),
+        8,
+    );
+    let end = cfi_location(
+        vec![test_step(6), test_step(2)],
+        vec![test_step(2), test_step(3)],
+        Some(7),
+        15,
+    );
+    assert_eq!(start.cfi.to_string(), "epubcfi(/6/2!/2/3:0)");
+    assert_eq!(end.cfi.to_string(), "epubcfi(/6/2!/2/3:7)");
+    assert_eq!(
+        map.get_source_locations(TextOffset(0)),
+        (Some(start.clone()), Some(start.clone()))
+    );
+    assert_eq!(
+        map.get_source_locations(TextOffset(7)),
+        (Some(end.clone()), Some(end.clone()))
+    );
+}
+
+#[test]
+fn spec_case_element_ids_produce_assertions_in_cfis() {
+    let extracted = extract_body(r#"<p id="para">alpha<em id="em">beta</em>gamma</p>"#);
+    let map = &extracted.source_map;
+    assert_eq!(extracted.plaintext, "alphabetagamma");
+
+    let alpha_start = cfi_location(
+        vec![test_step(6), test_step(2)],
+        vec![test_step(2), test_step_with_id(2, "para"), test_step(1)],
+        Some(0),
+        0,
+    );
+    let alpha_end = cfi_location(
+        vec![test_step(6), test_step(2)],
+        vec![test_step(2), test_step_with_id(2, "para"), test_step(1)],
+        Some(5),
+        5,
+    );
+    let beta_start = cfi_location(
+        vec![test_step(6), test_step(2)],
+        vec![
+            test_step(2),
+            test_step_with_id(2, "para"),
+            test_step_with_id(2, "em"),
+            test_step(1),
+        ],
+        Some(0),
+        5,
+    );
+    let gamma_start = cfi_location(
+        vec![test_step(6), test_step(2)],
+        vec![test_step(2), test_step_with_id(2, "para"), test_step(3)],
+        Some(0),
+        9,
+    );
+    assert_eq!(alpha_start.cfi.to_string(), "epubcfi(/6/2!/2/2[para]/1:0)");
+    assert_eq!(alpha_end.cfi.to_string(), "epubcfi(/6/2!/2/2[para]/1:5)");
+    assert_eq!(
+        beta_start.cfi.to_string(),
+        "epubcfi(/6/2!/2/2[para]/2[em]/1:0)"
+    );
+    assert_eq!(gamma_start.cfi.to_string(), "epubcfi(/6/2!/2/2[para]/3:0)");
+    assert_eq!(
+        map.get_text_offsets(alpha_start),
+        (Some(TextOffset(0)), Some(TextOffset(0)))
+    );
+    assert_eq!(
+        map.get_text_offsets(alpha_end.clone()),
+        (Some(TextOffset(5)), Some(TextOffset(5)))
+    );
+    assert_eq!(
+        map.get_text_offsets(beta_start.clone()),
+        (Some(TextOffset(5)), Some(TextOffset(5)))
+    );
+    assert_eq!(
+        map.get_text_offsets(gamma_start.clone()),
+        (Some(TextOffset(9)), Some(TextOffset(9)))
+    );
+    assert!(alpha_end < beta_start);
+    assert!(beta_start < gamma_start);
 }
 
 proptest! {
