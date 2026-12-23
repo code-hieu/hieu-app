@@ -1,5 +1,5 @@
 use super::super::archive::tests::book;
-use super::super::cfi::EpubCfi;
+use super::super::cfi::{EpubCfi, IdAssertion, Offset, TextAssertion};
 use super::{CfiResolveError, EpubDocument, EpubResolver, ResolvedEpubCfi};
 use crate::{Document, PieceId, TextOffset};
 use proptest::prelude::*;
@@ -367,5 +367,87 @@ proptest! {
                 );
             }
         }
+    }
+}
+
+proptest! {
+    #[test]
+    fn id_assertions_do_not_change_resolution_but_wrong_ones_fail(
+        first in doc_text(),
+        nodes in proptest::collection::vec(doc_node(), 0..=5),
+    ) {
+        let mut body = first;
+        render_nodes(&nodes, &mut body);
+        let document = document_from_body(&body);
+        let extracted = document.extract().unwrap();
+        let piece = extracted.piece(PieceId::new(0)).unwrap();
+        let map = piece.source_map();
+        let text = piece.text();
+        let mut resolver = document.resolver().unwrap();
+
+        for byte in text
+            .char_indices()
+            .map(|(offset, _)| offset)
+            .chain([text.len()])
+        {
+            let (before, after) = map.get_source_locations(TextOffset(byte as u64));
+            for location in [before, after].into_iter().flatten() {
+                let generated = EpubCfi::parse(&location.cfi.to_string()).unwrap();
+                let EpubCfi::Point(path) = generated.clone() else {
+                    panic!("expected a point");
+                };
+                let mut without_ids = path.clone();
+                for step in without_ids
+                    .package_steps
+                    .iter_mut()
+                    .chain(&mut without_ids.content_steps)
+                {
+                    step.id_assertion = None;
+                }
+                prop_assert_eq!(
+                    resolver.resolve(&EpubCfi::Point(without_ids)).unwrap(),
+                    ResolvedEpubCfi::Point(Box::new(location.clone()))
+                );
+
+                let mut wrong_id = path.clone();
+                wrong_id.content_steps[0].id_assertion =
+                    Some(IdAssertion { id: "missing-id".to_owned() });
+                prop_assert!(matches!(
+                    resolver.resolve(&EpubCfi::Point(wrong_id)),
+                    Err(CfiResolveError::IdAssertionMismatch)
+                ));
+
+                let mut wrong_text = path;
+                let Some(Offset::Character { text_assertion, .. }) = &mut wrong_text.offset
+                else {
+                    continue;
+                };
+                *text_assertion = Some(TextAssertion {
+                    before: Some("\u{10ffff}not-in-document".to_owned()),
+                    after: None,
+                });
+                prop_assert!(matches!(
+                    resolver.resolve(&EpubCfi::Point(wrong_text)),
+                    Err(CfiResolveError::TextAssertionMismatch)
+                ));
+            }
+        }
+    }
+
+    #[test]
+    fn correct_text_assertions_do_not_change_resolution(
+        before in doc_name(),
+        between in doc_name(),
+        after in doc_name(),
+    ) {
+        let body = format!("<p>{before}<em>{between}</em>{after}</p>");
+        let document = document_from_body(&body);
+        let mut resolver = document.resolver().unwrap();
+        let plain = EpubCfi::parse("epubcfi(/6/2!/2/2/3:0)").unwrap();
+        let asserted = EpubCfi::parse(&format!(
+            "epubcfi(/6/2!/2/2/3:0[{before}{between},{after}])"
+        ))
+        .unwrap();
+        prop_assert_eq!(resolver.resolve(&plain).unwrap(), resolver.resolve(&asserted).unwrap());
     }
 }
