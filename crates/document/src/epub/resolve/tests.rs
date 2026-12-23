@@ -1,5 +1,7 @@
 use super::super::archive::tests::book;
-use super::super::cfi::{EpubCfi, IdAssertion, Offset, TextAssertion};
+use super::super::cfi::{
+    CfiPath, CfiRange, EpubCfi, IdAssertion, LocalPath, Offset, TextAssertion,
+};
 use super::{CfiResolveError, EpubDocument, EpubResolver, ResolvedEpubCfi};
 use crate::{Document, PieceId, TextOffset};
 use std::collections::HashSet;
@@ -518,5 +520,99 @@ proptest! {
                 }
             }
         }
+    }
+}
+
+fn range_between(start: &CfiPath, end: &CfiPath) -> CfiRange {
+    assert_eq!(start.package_steps, end.package_steps);
+    let common = start
+        .content_steps
+        .iter()
+        .zip(&end.content_steps)
+        .take_while(|(left, right)| left == right)
+        .count();
+    CfiRange {
+        parent: CfiPath {
+            package_steps: start.package_steps.clone(),
+            content_steps: start.content_steps[..common].to_vec(),
+            offset: None,
+        },
+        start: LocalPath {
+            steps: start.content_steps[common..].to_vec(),
+            offset: start.offset.clone(),
+        },
+        end: LocalPath {
+            steps: end.content_steps[common..].to_vec(),
+            offset: end.offset.clone(),
+        },
+    }
+}
+
+proptest! {
+    #[test]
+    fn ranges_match_point_resolution_and_reject_empty_or_reversed(
+        first in doc_text(),
+        nodes in proptest::collection::vec(doc_node(), 0..=5),
+    ) {
+        let mut body = first;
+        render_nodes(&nodes, &mut body);
+        let document = document_from_body(&body);
+        let extracted = document.extract().unwrap();
+        let piece = extracted.piece(PieceId::new(0)).unwrap();
+        let map = piece.source_map();
+        let text = piece.text();
+        let mut points = Vec::new();
+        for byte in text
+            .char_indices()
+            .map(|(offset, _)| offset)
+            .chain([text.len()])
+        {
+            let (before, after) = map.get_source_locations(TextOffset(byte as u64));
+            for location in [before, after].into_iter().flatten() {
+                if !points.contains(&location) {
+                    points.push(location);
+                }
+            }
+        }
+        points.sort();
+        if points.len() < 2 {
+            return Ok(());
+        }
+        let start = points.first().unwrap();
+        let end = points.last().unwrap();
+        let EpubCfi::Point(start_path) = EpubCfi::parse(&start.cfi.to_string()).unwrap() else {
+            panic!("expected a point");
+        };
+        let EpubCfi::Point(end_path) = EpubCfi::parse(&end.cfi.to_string()).unwrap() else {
+            panic!("expected a point");
+        };
+        let mut resolver = document.resolver().unwrap();
+        let start_location = resolver.resolve(&EpubCfi::Point(start_path.clone())).unwrap();
+        let end_location = resolver.resolve(&EpubCfi::Point(end_path.clone())).unwrap();
+
+        let range = range_between(&start_path, &end_path);
+        let resolved = resolver.resolve(&EpubCfi::Range(range)).unwrap();
+        let ResolvedEpubCfi::Range(resolved) = resolved else {
+            panic!("expected a range");
+        };
+        prop_assert_eq!(&resolved.start, match &start_location {
+            ResolvedEpubCfi::Point(point) => point.as_ref(),
+            _ => panic!("expected a point"),
+        });
+        prop_assert_eq!(&resolved.end, match &end_location {
+            ResolvedEpubCfi::Point(point) => point.as_ref(),
+            _ => panic!("expected a point"),
+        });
+
+        let equal = range_between(&start_path, &start_path);
+        prop_assert!(matches!(
+            resolver.resolve(&EpubCfi::Range(equal)),
+            Err(CfiResolveError::InvalidRange)
+        ));
+        let reversed = range_between(&end_path, &start_path);
+        prop_assert!(matches!(
+            resolver.resolve(&EpubCfi::Range(reversed)),
+            Err(CfiResolveError::InvalidRange)
+        ));
     }
 }
