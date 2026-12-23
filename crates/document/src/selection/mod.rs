@@ -18,7 +18,8 @@ pub enum SelectionDirection {
     Backwards,
 }
 
-/// A normalized selection range in source coordinates and plaintext byte offsets.
+/// A normalized selection range in one piece's source coordinates and plaintext
+/// byte offsets.
 pub struct SelectionRange<D: Document> {
     source: SourceSpan<D>,
     text: TextSpan,

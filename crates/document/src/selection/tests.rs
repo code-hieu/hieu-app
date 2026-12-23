@@ -52,6 +52,38 @@ fn selection_uses_only_the_requested_piece() {
 }
 
 #[test]
+fn extracted_epub_selection_stays_within_its_piece() {
+    let book = book_with_inline_and_chapter_boundaries("first", "Second", "sentence", " ");
+    let segmented = EpubDocument::new(book)
+        .extract()
+        .unwrap()
+        .segment(Some("en".parse().unwrap()));
+    let second = PieceId::new(1);
+    let extracted_piece = segmented.extracted_document().piece(second).unwrap();
+    assert_eq!(extracted_piece.text(), "Second sentence!");
+    let map = extracted_piece.source_map();
+    let (start, _) = map.get_source_locations(TextOffset(0));
+    let (_, end) = map.get_source_locations(TextOffset(6));
+    let (start, end) = (start.unwrap(), end.unwrap());
+
+    assert!(
+        segmented
+            .select(PIECE, start.clone(), end.clone(), 100, 1, 100)
+            .is_none()
+    );
+    assert!(
+        segmented
+            .select(PieceId::new(2), start.clone(), end.clone(), 100, 1, 100)
+            .is_none()
+    );
+    let selection = segmented.select(second, start, end, 100, 1, 100).unwrap();
+    assert_eq!(selection.piece(), second);
+    assert_eq!(selection.text(), "Second");
+    assert_eq!(selection.before(), "");
+    assert_eq!(selection.after(), " sentence!");
+}
+
+#[test]
 fn empty_piece_has_no_selection() {
     let document = txt_pieces(&["", "Text."]).segment(Some(LanguageTag::und()));
 

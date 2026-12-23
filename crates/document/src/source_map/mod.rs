@@ -23,7 +23,8 @@ pub enum MapRunError {
     OverlappingRun,
 }
 
-/// Maps source locations to plaintext UTF-8 byte offsets and back.
+/// Maps source locations to plaintext UTF-8 byte offsets and back for one
+/// contiguous coordinate space, such as one extracted piece.
 ///
 /// Runs have disjoint interiors. Their endpoints are mapped and may touch,
 /// so a plaintext boundary can have multiple source locations.

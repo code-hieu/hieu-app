@@ -16,6 +16,7 @@ pub use txt::TxtDocument;
 #[cfg(test)]
 mod tests;
 
+/// A UTF-8 byte offset within one extracted piece's plaintext.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub struct TextOffset(u64);
 
@@ -89,6 +90,10 @@ impl<D: Document> ExtractedPiece<D> {
     }
 }
 
+/// Extracted document metadata and its independently mapped pieces in order.
+///
+/// Text offsets, source locations, segmentation spans, and selections all use
+/// coordinates local to one piece.
 pub struct ExtractedDocument<D: Document> {
     metadata: DocumentMetadata,
     pieces: Vec<ExtractedPiece<D>>,
