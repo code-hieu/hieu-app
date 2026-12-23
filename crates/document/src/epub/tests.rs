@@ -37,8 +37,24 @@ fn separates_chapters_and_maps_their_original_spine_indices() {
 
     assert_eq!(extracted.plaintext, "First\n\nNotes");
     let (before, after) = extracted.source_map.get_source_locations(TextOffset(6));
-    assert!(before == Some(location(0, 0, 5)));
-    assert!(after == Some(location(2, 0, 0)));
+    assert!(
+        before
+            == Some(cfi_location(
+                vec![test_step(6), test_step(2)],
+                vec![test_step(2), test_step(1)],
+                Some(5),
+                5,
+            ))
+    );
+    assert!(
+        after
+            == Some(cfi_location(
+                vec![test_step(6), test_step(6)],
+                vec![test_step(2), test_step(1)],
+                Some(0),
+                5,
+            ))
+    );
 }
 
 #[test]
@@ -155,12 +171,45 @@ proptest! {
         let this_start = TextOffset("Read ".len() as u64);
         prop_assert!(epub.word_boundaries().iter().any(|span| span.end == read_end));
         prop_assert!(epub.word_boundaries().iter().any(|span| span.start == this_start));
+        let package = vec![test_step(6), test_step(2)];
         let (read_end_before, read_end_after) = map.get_source_locations(read_end);
-        prop_assert!(read_end_before == Some(location(0, 0, 4)));
-        prop_assert!(read_end_after == Some(location(0, 1, 0)));
+        prop_assert!(
+            read_end_before
+                == Some(cfi_location(
+                    package.clone(),
+                    vec![test_step(2), test_step(2), test_step(2), test_step(1)],
+                    Some(4),
+                    4,
+                ))
+        );
+        prop_assert!(
+            read_end_after
+                == Some(cfi_location(
+                    package.clone(),
+                    vec![test_step(2), test_step(2), test_step(4), test_step(1)],
+                    Some(0),
+                    4,
+                ))
+        );
         let (this_start_before, this_start_after) = map.get_source_locations(this_start);
-        prop_assert!(this_start_before == Some(location(0, 1, 1)));
-        prop_assert!(this_start_after == Some(location(0, 2, 0)));
+        prop_assert!(
+            this_start_before
+                == Some(cfi_location(
+                    package.clone(),
+                    vec![test_step(2), test_step(2), test_step(4), test_step(1)],
+                    Some(1),
+                    5,
+                ))
+        );
+        prop_assert!(
+            this_start_after
+                == Some(cfi_location(
+                    package.clone(),
+                    vec![test_step(2), test_step(2), test_step(6), test_step(1)],
+                    Some(0),
+                    5,
+                ))
+        );
 
         for span in epub.word_boundaries().iter().chain(epub.sentence_boundaries()) {
             let (_, start) = map.get_source_locations(span.start);
