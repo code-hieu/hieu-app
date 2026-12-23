@@ -788,3 +788,24 @@ fn cfi_anchor_cache_distinguishes_repeated_spine_occurrences() {
     assert_eq!(first.cfi.to_string(), "epubcfi(/6/2!/2/2/1:0)");
     assert_eq!(second.cfi.to_string(), "epubcfi(/6/4!/2/2/1:0)");
 }
+
+#[test]
+fn cfi_anchor_cache_reuses_resource_load_failures() {
+    let document = EpubDocument::new(book(
+        r#"<item id="main" href="main.xhtml" media-type="application/xhtml+xml"/>"#,
+        r#"<itemref idref="main"/>"#,
+        &[(
+            "OPS/package/main.xhtml",
+            b"<html><body><p>unclosed</body></html>",
+        )],
+    ));
+    let anchor = EpubCfi::parse("epubcfi(/6/2!/2/2/1:0)").unwrap();
+    let mut cache = document.cfi_cache().unwrap();
+
+    cache.preload([anchor.clone()]).unwrap();
+    let first = cache.get(&anchor).unwrap_err();
+    let second = cache.get(&anchor).unwrap_err();
+
+    assert!(matches!(first.as_ref(), CfiResolveError::Epub(_)));
+    assert!(std::sync::Arc::ptr_eq(&first, &second));
+}
