@@ -1,6 +1,6 @@
 use std::env;
 
-use document::{Document, LanguageTag, TextOffset, TxtDocument};
+use document::{Document, LanguageTag, PieceId, TextOffset, TxtDocument};
 use translation::{
     DeadlineService, EndpointTemplate, GeminiConfig, GeminiService, TranslationRequest,
     TranslationService,
@@ -23,6 +23,7 @@ fn selection_request() -> TranslationRequest {
     let end = start + "good morning".len();
     let selection = document
         .select(
+            PieceId::new(0),
             TextOffset::new(start as u64),
             TextOffset::new(end as u64),
             100,

@@ -8,6 +8,8 @@ use super::archive::tests::{book, book_with_metadata, spine_order_book};
 use super::cfi::{CfiPath, EpubCfi, IdAssertion, Offset, Step};
 use super::{Document, EpubDocument, EpubLocation, TextOffset, XHTML_NS};
 
+const PIECE: PieceId = PieceId::new(0);
+
 fn piece(extracted: &ExtractedDocument<EpubDocument>) -> &ExtractedPiece<EpubDocument> {
     extracted.piece(PieceId::new(0)).unwrap()
 }
@@ -82,12 +84,12 @@ fn uses_epub_language_metadata_unless_overridden() {
         .unwrap()
         .segment(Some("fr-CA".parse().unwrap()));
     assert_eq!(
-        from_metadata.word_boundaries(),
-        explicit_metadata.word_boundaries()
+        from_metadata.word_boundaries(PIECE).unwrap(),
+        explicit_metadata.word_boundaries(PIECE).unwrap()
     );
     assert_eq!(
-        from_metadata.sentence_boundaries(),
-        explicit_metadata.sentence_boundaries()
+        from_metadata.sentence_boundaries(PIECE).unwrap(),
+        explicit_metadata.sentence_boundaries(PIECE).unwrap()
     );
 
     let overridden = EpubDocument::new(zip)
@@ -99,12 +101,12 @@ fn uses_epub_language_metadata_unless_overridden() {
         .unwrap()
         .segment(Some("en".parse().unwrap()));
     assert_eq!(
-        overridden.word_boundaries(),
-        explicit_override.word_boundaries()
+        overridden.word_boundaries(PIECE).unwrap(),
+        explicit_override.word_boundaries(PIECE).unwrap()
     );
     assert_eq!(
-        overridden.sentence_boundaries(),
-        explicit_override.sentence_boundaries()
+        overridden.sentence_boundaries(PIECE).unwrap(),
+        explicit_override.sentence_boundaries(PIECE).unwrap()
     );
 }
 
@@ -169,15 +171,15 @@ proptest! {
         let epub = epub.segment(Some(language.clone()));
         let txt = txt.segment(Some(language));
 
-        prop_assert_eq!(epub.word_boundaries(), txt.word_boundaries());
-        prop_assert_eq!(epub.sentence_boundaries(), txt.sentence_boundaries());
+        prop_assert_eq!(epub.word_boundaries(PIECE).unwrap(), txt.word_boundaries(PIECE).unwrap());
+        prop_assert_eq!(epub.sentence_boundaries(PIECE).unwrap(), txt.sentence_boundaries(PIECE).unwrap());
 
         let extracted = epub.extracted_document();
         let map = piece(extracted).source_map();
         let read_end = TextOffset("Read".len() as u64);
         let this_start = TextOffset("Read ".len() as u64);
-        prop_assert!(epub.word_boundaries().iter().any(|span| span.end == read_end));
-        prop_assert!(epub.word_boundaries().iter().any(|span| span.start == this_start));
+        prop_assert!(epub.word_boundaries(PIECE).unwrap().iter().any(|span| span.end == read_end));
+        prop_assert!(epub.word_boundaries(PIECE).unwrap().iter().any(|span| span.start == this_start));
         let package = vec![test_step(6), test_step(2)];
         let (read_end_before, read_end_after) = map.get_source_locations(read_end);
         prop_assert!(
@@ -218,7 +220,7 @@ proptest! {
                 ))
         );
 
-        for span in epub.word_boundaries().iter().chain(epub.sentence_boundaries()) {
+        for span in epub.word_boundaries(PIECE).unwrap().iter().chain(epub.sentence_boundaries(PIECE).unwrap()) {
             let (_, start) = map.get_source_locations(span.start);
             let (end, _) = map.get_source_locations(span.end);
             prop_assert!(

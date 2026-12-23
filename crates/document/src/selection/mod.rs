@@ -3,7 +3,7 @@
 use std::range::Range;
 
 use crate::{
-    Document, SourceMap, SourceSpan, TextOffset, TextSpan, segmentation::SegmentedDocument,
+    Document, PieceId, SourceMap, SourceSpan, TextOffset, TextSpan, segmentation::SegmentedDocument,
 };
 
 #[cfg(test)]
@@ -75,9 +75,12 @@ impl<D: Document> SelectionRange<D> {
     }
 }
 
-/// A translation selection with the user's request, the adjusted selection,
-/// and the adjusted selection plus context.
+/// A translation selection within one piece, with the user's request, the
+/// adjusted selection, and the adjusted selection plus context.
+///
+/// Source and text spans use coordinates local to the selected piece.
 pub struct Selection<D: Document> {
+    piece: PieceId,
     direction: SelectionDirection,
     requested: SelectionRange<D>,
     actual: SelectionRange<D>,
@@ -88,6 +91,11 @@ pub struct Selection<D: Document> {
 }
 
 impl<D: Document> Selection<D> {
+    /// The piece containing the selection.
+    pub fn piece(&self) -> PieceId {
+        self.piece
+    }
+
     /// The text to translate.
     pub fn text(&self) -> &str {
         &self.text
@@ -107,7 +115,9 @@ impl<D: Document> Selection<D> {
 impl<D: Document> SegmentedDocument<D> {
     /// Expands a reader's drag to whole words or sentences and includes surrounding context.
     ///
+    /// `piece` is the piece containing both source locations.
     /// `anchor` is where the drag started and `focus` is its current or final position.
+    /// All ranges and returned context stay inside that piece.
     /// All returned ranges are normalized; drag direction determines which edge
     /// of the actual selection is trimmed.
     ///
@@ -119,6 +129,7 @@ impl<D: Document> SegmentedDocument<D> {
     /// Returns `None` when no selectable text fits within the selection budget.
     pub fn select(
         &self,
+        piece: PieceId,
         anchor: D::SourceLocation,
         focus: D::SourceLocation,
         max_selection_chars: usize,
@@ -136,25 +147,26 @@ impl<D: Document> SegmentedDocument<D> {
             SelectionDirection::Backwards => Range::from(focus..anchor),
         };
         let document = self.extracted_document();
-        let piece = document.only_piece();
-        let map = piece.source_map();
+        let extracted_piece = document.piece(piece)?;
+        let map = extracted_piece.source_map();
         let requested = SelectionRange::from_source(source, map)?;
 
         let actual = SelectionRange::from_text(
-            self.request_selection(&requested.text, direction, max_selection_chars)?,
+            self.request_selection(piece, &requested.text, direction, max_selection_chars)?,
             map,
         )?;
 
         let contextual = SelectionRange::from_text(
             self.get_context(
+                piece,
                 &actual.text,
                 context_sentences,
                 max_additional_context_chars,
-            ),
+            )?,
             map,
         )?;
 
-        let plaintext = piece.text();
+        let plaintext = extracted_piece.text();
         let start = actual.text.start.0 as usize;
         let end = actual.text.end.0 as usize;
         let text = plaintext.get(start..end)?.to_owned();
@@ -166,6 +178,7 @@ impl<D: Document> SegmentedDocument<D> {
             .to_owned();
 
         Some(Selection {
+            piece,
             direction,
             requested,
             actual,
@@ -193,16 +206,17 @@ impl<D: Document> SegmentedDocument<D> {
     /// word within budget.
     fn request_selection(
         &self,
+        piece: PieceId,
         request: &TextSpan,
         direction: SelectionDirection,
         max_selection_chars: usize,
     ) -> Option<TextSpan> {
-        let all_words = self.word_boundaries();
+        let all_words = self.word_boundaries(piece)?;
         let mut words = &all_words[overlapping_indices(all_words, request)];
         let snapped = covering_span(words)?;
-        let plaintext = self.extracted_document().only_piece().text();
+        let plaintext = self.extracted_document().piece(piece)?.text();
 
-        let sentences = self.sentence_boundaries();
+        let sentences = self.sentence_boundaries(piece)?;
         let touched = overlapping_indices(sentences, &snapped);
         if touched.len() > 1 {
             let anchor_word = match direction {
@@ -256,18 +270,19 @@ impl<D: Document> SegmentedDocument<D> {
     /// context. Drag direction does not affect context.
     fn get_context(
         &self,
+        piece: PieceId,
         selected: &TextSpan,
         context_sentences: usize,
         max_additional_context_chars: usize,
-    ) -> TextSpan {
-        let sentences = self.sentence_boundaries();
+    ) -> Option<TextSpan> {
+        let sentences = self.sentence_boundaries(piece)?;
         let touched = overlapping_indices(sentences, selected);
         if max_additional_context_chars == 0 || touched.is_empty() {
-            return *selected;
+            return Some(*selected);
         }
 
-        let plaintext = self.extracted_document().only_piece().text();
-        let words = self.word_boundaries();
+        let plaintext = self.extracted_document().piece(piece)?.text();
+        let words = self.word_boundaries(piece)?;
         let mut enclosing = Range::from(
             sentences[touched.start].start.min(selected.start)
                 ..sentences[touched.end - 1].end.max(selected.end),
@@ -304,7 +319,7 @@ impl<D: Document> SegmentedDocument<D> {
                 .iter()
                 .map(|sentence| sentence.end)
                 .filter(|&end| word_split_at(words, end).is_none());
-            return expand_context(plaintext, enclosing, before, after, budget);
+            return Some(expand_context(plaintext, enclosing, before, after, budget));
         }
 
         let before = contained_spans(words, &Range::from(enclosing.start..selected.start))
@@ -316,13 +331,13 @@ impl<D: Document> SegmentedDocument<D> {
             .iter()
             .map(|word| word.end)
             .chain(std::iter::once(enclosing.end));
-        expand_context(
+        Some(expand_context(
             plaintext,
             *selected,
             before,
             after,
             max_additional_context_chars,
-        )
+        ))
     }
 }
 

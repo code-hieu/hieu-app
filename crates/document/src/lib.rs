@@ -59,6 +59,11 @@ impl PieceId {
     pub const fn new(index: usize) -> Self {
         Self(index)
     }
+
+    /// Returns the zero-based position of the piece in document order.
+    pub const fn index(self) -> usize {
+        self.0
+    }
 }
 
 /// One independently extracted and mapped piece of a document.
@@ -68,6 +73,11 @@ pub struct ExtractedPiece<D: Document> {
 }
 
 impl<D: Document> ExtractedPiece<D> {
+    /// Builds an extracted piece from its plaintext and source map.
+    pub(crate) fn new(text: String, source_map: SourceMap<D>) -> Self {
+        Self { text, source_map }
+    }
+
     /// The piece's extracted plaintext.
     pub fn text(&self) -> &str {
         &self.text
@@ -85,16 +95,18 @@ pub struct ExtractedDocument<D: Document> {
 }
 
 impl<D: Document> ExtractedDocument<D> {
+    /// Builds a document from its metadata and ordered extracted pieces.
+    pub(crate) fn from_pieces(metadata: DocumentMetadata, pieces: Vec<ExtractedPiece<D>>) -> Self {
+        Self { metadata, pieces }
+    }
+
     /// Builds a document whose extraction is represented by one piece.
     pub(crate) fn from_single_piece(
         metadata: DocumentMetadata,
         text: String,
         source_map: SourceMap<D>,
     ) -> Self {
-        Self {
-            metadata,
-            pieces: vec![ExtractedPiece { text, source_map }],
-        }
+        Self::from_pieces(metadata, vec![ExtractedPiece::new(text, source_map)])
     }
 
     /// The document's metadata.
@@ -104,7 +116,7 @@ impl<D: Document> ExtractedDocument<D> {
 
     /// Returns the piece with the given identifier, if it belongs to this document.
     pub fn piece(&self, id: PieceId) -> Option<&ExtractedPiece<D>> {
-        self.pieces.get(id.0)
+        self.pieces.get(id.index())
     }
 
     /// Iterates over pieces in document order.
@@ -113,12 +125,6 @@ impl<D: Document> ExtractedDocument<D> {
             .iter()
             .enumerate()
             .map(|(index, piece)| (PieceId(index), piece))
-    }
-
-    /// Returns the only piece in a single-piece extraction.
-    pub(crate) fn only_piece(&self) -> &ExtractedPiece<D> {
-        assert_eq!(self.pieces.len(), 1, "expected exactly one extracted piece");
-        &self.pieces[0]
     }
 }
 

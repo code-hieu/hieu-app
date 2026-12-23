@@ -10,6 +10,7 @@ use crate::{
             unicode_fragment,
         },
     },
+    tests::txt_pieces,
     txt::TxtDocument,
 };
 
@@ -18,6 +19,48 @@ use super::{
     SelectionDirection::{Backwards, Forwards},
     SelectionRange,
 };
+
+const PIECE: PieceId = PieceId::new(0);
+
+#[test]
+fn selection_uses_only_the_requested_piece() {
+    let document = txt_pieces(&[
+        "First sentence. More first.",
+        "Second sentence. More second.",
+        "Third sentence.",
+    ])
+    .segment(Some(LanguageTag::und()));
+    let second = PieceId::new(1);
+
+    let first_selection = document
+        .select(PIECE, TextOffset(0), TextOffset(5), 100, 1, 100)
+        .unwrap();
+    let second_selection = document
+        .select(second, TextOffset(0), TextOffset(6), 100, 1, 100)
+        .unwrap();
+
+    assert_eq!(first_selection.text(), "First");
+    assert_eq!(second_selection.text(), "Second");
+    assert_eq!(second_selection.piece(), second);
+    assert_eq!(second_selection.before(), "");
+    assert_eq!(second_selection.after(), " sentence. More second.");
+    assert!(
+        document
+            .select(PieceId::new(3), TextOffset(0), TextOffset(5), 100, 1, 100)
+            .is_none()
+    );
+}
+
+#[test]
+fn empty_piece_has_no_selection() {
+    let document = txt_pieces(&["", "Text."]).segment(Some(LanguageTag::und()));
+
+    assert!(
+        document
+            .select(PIECE, TextOffset(0), TextOffset(0), 100, 1, 100)
+            .is_none()
+    );
+}
 
 fn requested_text(
     plaintext: &str,
@@ -30,7 +73,7 @@ fn requested_text(
         .unwrap()
         .segment(Some(LanguageTag::und()));
     let request = (TextOffset(request.start as u64)..TextOffset(request.end as u64)).into();
-    let actual = document.request_selection(&request, direction, max_selection_chars)?;
+    let actual = document.request_selection(PIECE, &request, direction, max_selection_chars)?;
     Some(&plaintext[actual.start.0 as usize..actual.end.0 as usize])
 }
 
@@ -48,6 +91,7 @@ fn select_text(
     let start = plaintext.find(requested).unwrap();
     document
         .select(
+            PIECE,
             TextOffset(start as u64),
             TextOffset((start + requested.len()) as u64),
             max_selection_chars,
@@ -64,7 +108,10 @@ fn sentence_trimming_does_not_split_a_word() {
         .extract()
         .unwrap()
         .segment(Some(LanguageTag::und()));
-    assert!(document.word_boundaries()[0].end > document.sentence_boundaries()[0].end);
+    assert!(
+        document.word_boundaries(PIECE).unwrap()[0].end
+            > document.sentence_boundaries(PIECE).unwrap()[0].end
+    );
 
     let request = 0..text.len();
     let first_two_sentences = "שלום.World is big.";
@@ -104,8 +151,8 @@ fn normalizes_drag_ranges_and_preserves_direction() {
         .segment(Some(LanguageTag::und()));
     let start = TextOffset(5);
     let end = TextOffset(7);
-    let forward = document.select(start, end, 4, 1, 100).unwrap();
-    let backward = document.select(end, start, 4, 1, 100).unwrap();
+    let forward = document.select(PIECE, start, end, 4, 1, 100).unwrap();
+    let backward = document.select(PIECE, end, start, 4, 1, 100).unwrap();
 
     assert!(matches!(forward.direction, Forwards));
     assert!(matches!(backward.direction, Backwards));
@@ -154,7 +201,7 @@ fn empty_document_has_no_selection() {
         .segment(Some(LanguageTag::und()));
     assert!(
         document
-            .select(TextOffset(0), TextOffset(0), 20, 1, 20)
+            .select(PIECE, TextOffset(0), TextOffset(0), 20, 1, 20)
             .is_none()
     );
 }
@@ -227,7 +274,7 @@ fn zero_selection_budget_returns_no_selection() {
         .segment(Some(LanguageTag::und()));
     assert!(
         document
-            .select(TextOffset(1), TextOffset(11), 0, 2, 100)
+            .select(PIECE, TextOffset(1), TextOffset(11), 0, 2, 100)
             .is_none()
     );
 }
@@ -356,10 +403,10 @@ fn zero_neighboring_sentences_still_allows_enclosing_sentence_context() {
         .extract()
         .unwrap()
         .segment(Some(LanguageTag::und()));
-    let middle_sentence = &document.sentence_boundaries()[1];
+    let middle_sentence = &document.sentence_boundaries(PIECE).unwrap()[1];
     assert_eq!(
-        document.get_context(middle_sentence, 0, 100),
-        *middle_sentence
+        document.get_context(PIECE, middle_sentence, 0, 100),
+        Some(*middle_sentence)
     );
 }
 
@@ -456,7 +503,7 @@ fn selection_and_context_strings_partition_the_contextual_range() {
 
     let caret = location(0, 1, 7);
     let selection = document
-        .select(caret.clone(), caret, 2, usize::MAX, 100)
+        .select(PIECE, caret.clone(), caret, 2, usize::MAX, 100)
         .unwrap();
     assert_eq!(selection.before, "Café!\n\nRead ");
     assert_eq!(selection.text, "𐐀é");
@@ -611,6 +658,7 @@ proptest! {
             (document_chars, document_chars),
         ] {
             let Some(selection) = document.select(
+PIECE,
                 anchor, focus, selection_budget, context_sentences, context_budget,
             ) else { continue };
 
@@ -649,8 +697,8 @@ proptest! {
     ) {
         let document = TxtDocument::new(plaintext.as_str()).extract().unwrap().segment(Some(LanguageTag::und()));
         let request = (anchor.min(focus)..anchor.max(focus)).into();
-        let words = document.word_boundaries();
-        let sentences = document.sentence_boundaries();
+        let words = document.word_boundaries(PIECE).unwrap();
+        let sentences = document.sentence_boundaries(PIECE).unwrap();
         let touched_words: Vec<_> = words.iter().copied().filter(|&word| overlaps(request, word)).collect();
         let backwards = focus < anchor;
         let first_touched = if backwards { touched_words.last() } else { touched_words.first() };
@@ -667,7 +715,7 @@ proptest! {
         }
 
         for budget in budgets {
-            let actual = document.select(anchor, focus, budget, 0, 0).map(|selection| selection.actual.text);
+            let actual = document.select(PIECE, anchor, focus, budget, 0, 0).map(|selection| selection.actual.text);
             let expected = candidates.iter().copied().find(|&span| chars(span) <= budget);
             prop_assert_eq!(actual, expected, "anchor {:?}, focus {:?}, budget {}", anchor, focus, budget);
             if first_touched.is_none_or(|&word| chars(word) > budget) {
@@ -698,7 +746,7 @@ proptest! {
         let document = TxtDocument::new(plaintext.as_str()).extract().unwrap().segment(Some(LanguageTag::und()));
         let document_chars = plaintext.chars().count();
         for budget in [selection_budget, document_chars] {
-            let without_context = document.select(anchor, focus, budget, context_sentences, 0);
+            let without_context = document.select(PIECE, anchor, focus, budget, context_sentences, 0);
             if let Some(selection) = &without_context {
                 prop_assert_eq!(selection.contextual.text, selection.actual.text);
                 prop_assert_eq!(selection.contextual.source, selection.actual.source);
@@ -709,7 +757,7 @@ proptest! {
                 (context_sentences, context_budget),
                 (usize::MAX, document_chars),
             ] {
-                let with_context = document.select(anchor, focus, budget, sentences, extra_chars);
+                let with_context = document.select(PIECE, anchor, focus, budget, sentences, extra_chars);
                 let actual = |selection: &Selection<TxtDocument>| (selection.actual.source, selection.actual.text);
                 prop_assert_eq!(without_context.as_ref().map(actual), with_context.as_ref().map(actual));
                 prop_assert_eq!(
@@ -720,7 +768,7 @@ proptest! {
         }
 
         let select_untrimmed = |anchor, focus| {
-            document.select(anchor, focus, document_chars, context_sentences, context_budget)
+            document.select(PIECE, anchor, focus, document_chars, context_sentences, context_budget)
         };
         let forward = select_untrimmed(anchor.min(focus), anchor.max(focus));
         let backward = select_untrimmed(anchor.max(focus), anchor.min(focus));
@@ -853,13 +901,14 @@ proptest! {
                 (document_chars, document_chars),
             ] {
                 let epub_result = epub.select(
+PIECE,
                     anchor_source.clone(),
                     focus_source.clone(),
                     selection_budget,
                     context_sentences,
                     context_budget,
                 );
-                let txt_result = txt.select(anchor, focus, selection_budget, context_sentences, context_budget);
+                let txt_result = txt.select(PIECE, anchor, focus, selection_budget, context_sentences, context_budget);
                 if start == chapter_end && end == next_chapter {
                     prop_assert!(epub_result.is_none(), "drag covers only a generated separator");
                 }

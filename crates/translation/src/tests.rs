@@ -1,4 +1,4 @@
-use document::{Document, LanguageTag, Selection, TextOffset, TxtDocument};
+use document::{Document, LanguageTag, PieceId, Selection, TextOffset, TxtDocument};
 use futures_executor::block_on;
 use serde::Serialize;
 use serde_json::json;
@@ -18,6 +18,7 @@ fn sample_selection() -> Selection<TxtDocument> {
     let start = plaintext.find("pretty").unwrap();
     document
         .select(
+            PieceId::new(0),
             TextOffset::new(start as u64),
             TextOffset::new((start + "pretty".len()) as u64),
             6,

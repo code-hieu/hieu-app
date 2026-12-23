@@ -1,6 +1,8 @@
 use proptest::prelude::*;
 
-use crate::PieceId;
+use crate::{PieceId, tests::txt_pieces};
+
+const PIECE: PieceId = PieceId::new(0);
 use crate::txt::TxtDocument;
 
 use super::{Document, LanguageIdentifier, LanguageTag, TextOffset, segment_spans, text_span};
@@ -12,11 +14,11 @@ fn segments_plaintext_into_utf8_word_and_sentence_spans() {
     let segmented = extracted.segment(Some("fr-CA".parse().unwrap()));
 
     assert_eq!(
-        segmented.word_boundaries(),
+        segmented.word_boundaries(PIECE).unwrap(),
         &[text_span(2, 7), text_span(10, 14)]
     );
     assert_eq!(
-        segmented.sentence_boundaries(),
+        segmented.sentence_boundaries(PIECE).unwrap(),
         &[text_span(2, 8), text_span(10, 17)]
     );
     let extracted = segmented.extracted_document();
@@ -26,6 +28,47 @@ fn segments_plaintext_into_utf8_word_and_sentence_spans() {
     assert_eq!(
         piece.source_map().get_text_offsets(offset),
         (Some(offset), Some(offset))
+    );
+}
+
+#[test]
+fn segments_each_piece_in_its_own_coordinates() {
+    let document = txt_pieces(&["One two.", "Trois quatre."]).segment(None);
+    let first = PieceId::new(0);
+    let second = PieceId::new(1);
+
+    assert_eq!(
+        document.word_boundaries(first).unwrap(),
+        &[text_span(0, 3), text_span(4, 7)]
+    );
+    assert_eq!(
+        document.sentence_boundaries(first),
+        Some([text_span(0, 8)].as_slice())
+    );
+    assert_eq!(
+        document.word_boundaries(second).unwrap(),
+        &[text_span(0, 5), text_span(6, 12)]
+    );
+    assert_eq!(
+        document.sentence_boundaries(second),
+        Some([text_span(0, 13)].as_slice())
+    );
+    assert!(document.word_boundaries(PieceId::new(2)).is_none());
+    assert!(document.sentence_boundaries(PieceId::new(2)).is_none());
+}
+
+#[test]
+fn empty_piece_has_empty_segmentation() {
+    let document = txt_pieces(&["", "Text."]).segment(None);
+    let empty = PieceId::new(0);
+
+    assert_eq!(document.word_boundaries(empty), Some([].as_slice()));
+    assert_eq!(document.sentence_boundaries(empty), Some([].as_slice()));
+    assert!(
+        !document
+            .word_boundaries(PieceId::new(1))
+            .unwrap()
+            .is_empty()
     );
 }
 
@@ -41,10 +84,13 @@ fn metadata_language_is_used_without_an_override() {
         .unwrap()
         .segment(Some(metadata_language));
 
-    assert_eq!(from_metadata.word_boundaries(), explicit.word_boundaries());
     assert_eq!(
-        from_metadata.sentence_boundaries(),
-        explicit.sentence_boundaries()
+        from_metadata.word_boundaries(PIECE).unwrap(),
+        explicit.word_boundaries(PIECE).unwrap()
+    );
+    assert_eq!(
+        from_metadata.sentence_boundaries(PIECE).unwrap(),
+        explicit.sentence_boundaries(PIECE).unwrap()
     );
 }
 
@@ -59,10 +105,13 @@ fn explicit_unknown_language_overrides_metadata() {
         .unwrap()
         .segment(Some(LanguageTag::und()));
 
-    assert_eq!(unknown.word_boundaries(), explicit.word_boundaries());
     assert_eq!(
-        unknown.sentence_boundaries(),
-        explicit.sentence_boundaries()
+        unknown.word_boundaries(PIECE).unwrap(),
+        explicit.word_boundaries(PIECE).unwrap()
+    );
+    assert_eq!(
+        unknown.sentence_boundaries(PIECE).unwrap(),
+        explicit.sentence_boundaries(PIECE).unwrap()
     );
 }
 
@@ -75,10 +124,13 @@ fn missing_metadata_falls_back_to_und() {
         .unwrap()
         .segment(Some(LanguageTag::und()));
 
-    assert_eq!(from_missing.word_boundaries(), explicit.word_boundaries());
     assert_eq!(
-        from_missing.sentence_boundaries(),
-        explicit.sentence_boundaries()
+        from_missing.word_boundaries(PIECE).unwrap(),
+        explicit.word_boundaries(PIECE).unwrap()
+    );
+    assert_eq!(
+        from_missing.sentence_boundaries(PIECE).unwrap(),
+        explicit.sentence_boundaries(PIECE).unwrap()
     );
 }
 
@@ -86,8 +138,8 @@ fn missing_metadata_falls_back_to_und() {
 fn returns_no_spans_for_empty_or_whitespace_only_text() {
     for text in ["", " \n\t\u{a0}"] {
         let segmented = TxtDocument::new(text).extract().unwrap().segment(None);
-        assert!(segmented.word_boundaries().is_empty());
-        assert!(segmented.sentence_boundaries().is_empty());
+        assert!(segmented.word_boundaries(PIECE).unwrap().is_empty());
+        assert!(segmented.sentence_boundaries(PIECE).unwrap().is_empty());
     }
 }
 
@@ -193,8 +245,8 @@ proptest! {
         let segmented = TxtDocument::new(text.as_str()).extract().unwrap().segment(Some(language));
 
         for (kind, spans) in [
-            ("word", segmented.word_boundaries()),
-            ("sentence", segmented.sentence_boundaries()),
+            ("word", segmented.word_boundaries(PIECE).unwrap()),
+            ("sentence", segmented.sentence_boundaries(PIECE).unwrap()),
         ] {
             let mut previous_end = 0;
             for span in spans {
@@ -219,7 +271,7 @@ proptest! {
         language in language_tag(),
     ) {
         let segmented = TxtDocument::new(text.as_str()).extract().unwrap().segment(Some(language));
-        let spans = segmented.sentence_boundaries();
+        let spans = segmented.sentence_boundaries(PIECE).unwrap();
 
         for span in spans {
             let sentence = &text[span.start.0 as usize..span.end.0 as usize];
@@ -249,8 +301,8 @@ proptest! {
         with_metadata.metadata.language = Some(metadata_language);
         let with_metadata = with_metadata.segment(Some(language));
 
-        prop_assert_eq!(original.word_boundaries(), with_metadata.word_boundaries());
-        prop_assert_eq!(original.sentence_boundaries(), with_metadata.sentence_boundaries());
+        prop_assert_eq!(original.word_boundaries(PIECE).unwrap(), with_metadata.word_boundaries(PIECE).unwrap());
+        prop_assert_eq!(original.sentence_boundaries(PIECE).unwrap(), with_metadata.sentence_boundaries(PIECE).unwrap());
     }
 
     /// With no override, segmentation uses the metadata language.
@@ -265,7 +317,7 @@ proptest! {
         with_metadata.metadata.language = Some(metadata_language);
         let from_metadata = with_metadata.segment(None);
 
-        prop_assert_eq!(explicit.word_boundaries(), from_metadata.word_boundaries());
-        prop_assert_eq!(explicit.sentence_boundaries(), from_metadata.sentence_boundaries());
+        prop_assert_eq!(explicit.word_boundaries(PIECE).unwrap(), from_metadata.word_boundaries(PIECE).unwrap());
+        prop_assert_eq!(explicit.sentence_boundaries(PIECE).unwrap(), from_metadata.sentence_boundaries(PIECE).unwrap());
     }
 }
