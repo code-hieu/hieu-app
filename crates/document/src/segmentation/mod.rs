@@ -56,9 +56,10 @@ impl<D: Document> ExtractedDocument<D> {
             .parse::<Locale>()
             .expect("LanguageTag contains a validated locale")
             .id;
-        let word_boundaries = segment_spans(&self.plaintext, &locale, WORD_OVERRIDES, icu_words);
+        let piece = self.only_piece();
+        let word_boundaries = segment_spans(piece.text(), &locale, WORD_OVERRIDES, icu_words);
         let sentence_boundaries =
-            segment_spans(&self.plaintext, &locale, SENTENCE_OVERRIDES, icu_sentences);
+            segment_spans(piece.text(), &locale, SENTENCE_OVERRIDES, icu_sentences);
         SegmentedDocument {
             extracted_document: self,
             word_boundaries,

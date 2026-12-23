@@ -211,11 +211,9 @@ impl Document for EpubDocument {
         archive.for_each_xhtml_body(|_, base_cfi, body| extracted.push_body(base_cfi, body))?;
         let (plaintext, source_map) = extracted.finish();
 
-        Ok(ExtractedDocument {
-            metadata,
-            plaintext,
-            source_map,
-        })
+        Ok(ExtractedDocument::from_single_piece(
+            metadata, plaintext, source_map,
+        ))
     }
 
     /// Counts the UTF-16 code units occupied by a decoded character.

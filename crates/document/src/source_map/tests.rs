@@ -14,15 +14,15 @@ impl Document for TestDocument {
 
     /// Returns an empty extraction; tests register runs directly.
     fn extract(&self) -> Result<ExtractedDocument<Self>, Self::Error> {
-        Ok(ExtractedDocument {
-            metadata: DocumentMetadata {
+        Ok(ExtractedDocument::from_single_piece(
+            DocumentMetadata {
                 title: None,
                 author: None,
                 language: None,
             },
-            plaintext: String::new(),
-            source_map: SourceMap::empty(),
-        })
+            String::new(),
+            SourceMap::empty(),
+        ))
     }
 
     /// Counts UTF-16 code units.

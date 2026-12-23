@@ -1,13 +1,19 @@
 use proptest::prelude::*;
 
 use super::{Document, TextOffset, TxtDocument};
+use crate::{ExtractedDocument, ExtractedPiece, PieceId};
+
+fn piece(extracted: &ExtractedDocument<TxtDocument>) -> &ExtractedPiece<TxtDocument> {
+    extracted.piece(PieceId::new(0)).unwrap()
+}
 
 #[test]
 fn preserves_text_and_maps_utf8_offsets_in_both_directions() {
     let text = " a\r\né😀\n";
     let extracted = TxtDocument::new(text).extract().unwrap();
+    let piece = piece(&extracted);
 
-    assert_eq!(extracted.plaintext, text);
+    assert_eq!(piece.text(), text);
     for byte in text
         .char_indices()
         .map(|(byte, _)| byte)
@@ -15,27 +21,43 @@ fn preserves_text_and_maps_utf8_offsets_in_both_directions() {
     {
         let offset = TextOffset(byte as u64);
         let exact = (Some(offset), Some(offset));
-        assert_eq!(extracted.source_map.get_source_locations(offset), exact);
-        assert_eq!(extracted.source_map.get_text_offsets(offset), exact);
+        assert_eq!(piece.source_map().get_source_locations(offset), exact);
+        assert_eq!(piece.source_map().get_text_offsets(offset), exact);
     }
 
     let inside = TextOffset(5);
     let bounds = (Some(TextOffset(4)), Some(TextOffset(6)));
-    assert_eq!(extracted.source_map.get_source_locations(inside), bounds);
-    assert_eq!(extracted.source_map.get_text_offsets(inside), bounds);
+    assert_eq!(piece.source_map().get_source_locations(inside), bounds);
+    assert_eq!(piece.source_map().get_text_offsets(inside), bounds);
+}
+
+#[test]
+fn extraction_is_exposed_as_one_indexed_piece() {
+    let extracted = TxtDocument::new("text").extract().unwrap();
+
+    assert_eq!(
+        extracted
+            .pieces()
+            .map(|(id, _)| id)
+            .collect::<Vec<PieceId>>(),
+        vec![PieceId::new(0)]
+    );
+    assert_eq!(piece(&extracted).text(), "text");
+    assert!(extracted.piece(PieceId::new(1)).is_none());
 }
 
 #[test]
 fn extracts_an_empty_document_without_mapped_runs() {
     let extracted = TxtDocument::new("").extract().unwrap();
+    let piece = piece(&extracted);
 
-    assert!(extracted.plaintext.is_empty());
+    assert!(piece.text().is_empty());
     assert_eq!(
-        extracted.source_map.get_source_locations(TextOffset(0)),
+        piece.source_map().get_source_locations(TextOffset(0)),
         (None, None)
     );
     assert_eq!(
-        extracted.source_map.get_text_offsets(TextOffset(0)),
+        piece.source_map().get_text_offsets(TextOffset(0)),
         (None, None)
     );
 }
@@ -63,7 +85,8 @@ proptest! {
     #[test]
     fn extraction_preserves_input_bytes(text in plaintext()) {
         let extracted = TxtDocument::new(text.as_str()).extract().unwrap();
-        prop_assert_eq!(extracted.plaintext.as_bytes(), text.as_bytes());
+        let piece = piece(&extracted);
+        prop_assert_eq!(piece.text().as_bytes(), text.as_bytes());
     }
 
     /// Both lookup directions return the same character boundaries around each
@@ -71,6 +94,7 @@ proptest! {
     #[test]
     fn source_map_brackets_utf8_boundaries_in_both_directions(text in plaintext()) {
         let extracted = TxtDocument::new(text.as_str()).extract().unwrap();
+        let piece = piece(&extracted);
         let length = text.len();
 
         for byte in 0..=length + 1 {
@@ -88,12 +112,12 @@ proptest! {
             };
             let offset = TextOffset(byte as u64);
             prop_assert_eq!(
-                extracted.source_map.get_source_locations(offset),
+                piece.source_map().get_source_locations(offset),
                 expected,
                 "plaintext byte {}", byte,
             );
             prop_assert_eq!(
-                extracted.source_map.get_text_offsets(offset),
+                piece.source_map().get_text_offsets(offset),
                 expected,
                 "source byte {}", byte,
             );

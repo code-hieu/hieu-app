@@ -30,15 +30,15 @@ impl Document for TxtDocument {
             source_map.map_run(TextOffset(0), TextOffset(0), &self.text)?;
         }
 
-        Ok(ExtractedDocument {
-            metadata: DocumentMetadata {
+        Ok(ExtractedDocument::from_single_piece(
+            DocumentMetadata {
                 title: None,
                 author: None,
                 language: None,
             },
-            plaintext: self.text.clone(),
+            self.text.clone(),
             source_map,
-        })
+        ))
     }
 
     /// Counts the UTF-8 bytes occupied by a character.

@@ -1,7 +1,8 @@
 use proptest::prelude::*;
 
 use crate::{
-    Document, DocumentMetadata, ExtractedDocument, LanguageTag, SourceMap, TextOffset, TextSpan,
+    Document, DocumentMetadata, ExtractedDocument, LanguageTag, PieceId, SourceMap, TextOffset,
+    TextSpan,
     epub::{
         EpubDocument,
         tests::{
@@ -442,15 +443,15 @@ fn selection_and_context_strings_partition_the_contextual_range() {
             .map_run(offset, location(0, node, 0), part)
             .unwrap();
     }
-    let document = ExtractedDocument {
-        metadata: DocumentMetadata {
+    let document = ExtractedDocument::from_single_piece(
+        DocumentMetadata {
             title: None,
             author: None,
             language: None,
         },
-        plaintext: plaintext.to_owned(),
+        plaintext.to_owned(),
         source_map,
-    }
+    )
     .segment(Some(LanguageTag::und()));
 
     let caret = location(0, 1, 7);
@@ -760,13 +761,15 @@ proptest! {
     ) {
         let book = book_with_inline_and_chapter_boundaries(first, second, third, whitespace);
         let epub = EpubDocument::new(book).extract().unwrap();
-        let txt = TxtDocument::new(epub.plaintext.as_str()).extract().unwrap();
+        let epub_text = epub.piece(PieceId::new(0)).unwrap().text();
+        let txt = TxtDocument::new(epub_text).extract().unwrap();
         let language = language.parse::<LanguageTag>().unwrap();
         let epub = epub.segment(Some(language.clone()));
         let txt = txt.segment(Some(language));
         let extracted = epub.extracted_document();
-        let plaintext = &extracted.plaintext;
-        let map = extracted.source_map();
+        let piece = extracted.piece(PieceId::new(0)).unwrap();
+        let plaintext = piece.text();
+        let map = piece.source_map();
         let document_end = TextOffset(plaintext.len() as u64);
         let document_chars = plaintext.chars().count();
 

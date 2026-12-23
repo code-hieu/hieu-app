@@ -2,11 +2,15 @@ use std::cmp::Ordering;
 
 use proptest::prelude::*;
 
-use crate::{ExtractedDocument, LanguageTag, txt::TxtDocument};
+use crate::{ExtractedDocument, ExtractedPiece, LanguageTag, PieceId, txt::TxtDocument};
 
 use super::archive::tests::{book, book_with_metadata, spine_order_book};
 use super::cfi::{CfiPath, EpubCfi, IdAssertion, Offset, Step};
 use super::{Document, EpubDocument, EpubLocation, TextOffset, XHTML_NS};
+
+fn piece(extracted: &ExtractedDocument<EpubDocument>) -> &ExtractedPiece<EpubDocument> {
+    extracted.piece(PieceId::new(0)).unwrap()
+}
 
 /// Builds a synthetic source location for tests that do not depend on the
 /// extracted CFI structure.
@@ -35,8 +39,9 @@ pub(crate) fn location(spine_index: usize, node: usize, utf16_offset: usize) -> 
 fn separates_chapters_and_maps_their_original_spine_indices() {
     let extracted = EpubDocument::new(spine_order_book()).extract().unwrap();
 
-    assert_eq!(extracted.plaintext, "First\n\nNotes");
-    let (before, after) = extracted.source_map.get_source_locations(TextOffset(6));
+    let piece = piece(&extracted);
+    assert_eq!(piece.text(), "First\n\nNotes");
+    let (before, after) = piece.source_map().get_source_locations(TextOffset(6));
     assert!(
         before
             == Some(cfi_location(
@@ -157,8 +162,9 @@ proptest! {
         let zip = book_with_inline_and_chapter_boundaries(first, second, third, whitespace);
         let epub = EpubDocument::new(zip).extract().unwrap();
         let expected = format!("Read this {first}.\n\n{second} {third}!");
-        prop_assert_eq!(epub.plaintext.as_str(), expected.as_str());
-        let txt = TxtDocument::new(epub.plaintext.as_str()).extract().unwrap();
+        let epub_text = piece(&epub).text();
+        prop_assert_eq!(epub_text, expected.as_str());
+        let txt = TxtDocument::new(epub_text).extract().unwrap();
         let language = language.parse::<LanguageTag>().unwrap();
         let epub = epub.segment(Some(language.clone()));
         let txt = txt.segment(Some(language));
@@ -166,7 +172,8 @@ proptest! {
         prop_assert_eq!(epub.word_boundaries(), txt.word_boundaries());
         prop_assert_eq!(epub.sentence_boundaries(), txt.sentence_boundaries());
 
-        let map = &epub.extracted_document().source_map;
+        let extracted = epub.extracted_document();
+        let map = piece(extracted).source_map();
         let read_end = TextOffset("Read".len() as u64);
         let this_start = TextOffset("Read ".len() as u64);
         prop_assert!(epub.word_boundaries().iter().any(|span| span.end == read_end));
@@ -426,8 +433,9 @@ fn extract_body(body: &str) -> ExtractedDocument<EpubDocument> {
 #[test]
 fn spec_case_inline_boundaries_generate_ordered_cfis() {
     let extracted = extract_body("<p><em>Read</em><span> </span><strong>this</strong> next</p>");
-    let map = &extracted.source_map;
-    assert_eq!(extracted.plaintext, "Read this next");
+    let piece = piece(&extracted);
+    let map = piece.source_map();
+    assert_eq!(piece.text(), "Read this next");
 
     let end_read = cfi_location(
         vec![test_step(6), test_step(2)],
@@ -480,8 +488,9 @@ fn spec_case_inline_boundaries_generate_ordered_cfis() {
 #[test]
 fn spec_case_comments_and_processing_instructions_share_one_character_chunk() {
     let extracted = extract_body("<p>alpha<!--x-->beta<?pi data?>gamma</p>");
-    let map = &extracted.source_map;
-    assert_eq!(extracted.plaintext, "alphabetagamma");
+    let piece = piece(&extracted);
+    let map = piece.source_map();
+    assert_eq!(piece.text(), "alphabetagamma");
 
     let location_at = |utf16_offset: u32, document_offset: usize| {
         cfi_location(
@@ -528,8 +537,9 @@ fn spec_case_spine_boundaries_order_by_package_steps() {
         ],
     );
     let extracted = EpubDocument::new(bytes).extract().unwrap();
-    let map = &extracted.source_map;
-    assert_eq!(extracted.plaintext, "A\n\nB");
+    let piece = piece(&extracted);
+    let map = piece.source_map();
+    assert_eq!(piece.text(), "A\n\nB");
 
     let first_end = cfi_location(
         vec![test_step(6), test_step(2)],
@@ -555,8 +565,9 @@ fn spec_case_spine_boundaries_order_by_package_steps() {
 #[test]
 fn spec_case_hidden_content_advances_offsets_and_chunk_indices() {
     let extracted = extract_body(r#"<span hidden="hidden"><em>deep</em>text</span>visible"#);
-    let map = &extracted.source_map;
-    assert_eq!(extracted.plaintext, "visible");
+    let piece = piece(&extracted);
+    let map = piece.source_map();
+    assert_eq!(piece.text(), "visible");
 
     let start = cfi_location(
         vec![test_step(6), test_step(2)],
@@ -585,8 +596,9 @@ fn spec_case_hidden_content_advances_offsets_and_chunk_indices() {
 #[test]
 fn spec_case_element_ids_produce_assertions_in_cfis() {
     let extracted = extract_body(r#"<p id="para">alpha<em id="em">beta</em>gamma</p>"#);
-    let map = &extracted.source_map;
-    assert_eq!(extracted.plaintext, "alphabetagamma");
+    let piece = piece(&extracted);
+    let map = piece.source_map();
+    assert_eq!(piece.text(), "alphabetagamma");
 
     let alpha_start = cfi_location(
         vec![test_step(6), test_step(2)],

@@ -136,7 +136,8 @@ impl<D: Document> SegmentedDocument<D> {
             SelectionDirection::Backwards => Range::from(focus..anchor),
         };
         let document = self.extracted_document();
-        let map = document.source_map();
+        let piece = document.only_piece();
+        let map = piece.source_map();
         let requested = SelectionRange::from_source(source, map)?;
 
         let actual = SelectionRange::from_text(
@@ -153,7 +154,7 @@ impl<D: Document> SegmentedDocument<D> {
             map,
         )?;
 
-        let plaintext = &document.plaintext;
+        let plaintext = piece.text();
         let start = actual.text.start.0 as usize;
         let end = actual.text.end.0 as usize;
         let text = plaintext.get(start..end)?.to_owned();
@@ -199,7 +200,7 @@ impl<D: Document> SegmentedDocument<D> {
         let all_words = self.word_boundaries();
         let mut words = &all_words[overlapping_indices(all_words, request)];
         let snapped = covering_span(words)?;
-        let plaintext = &self.extracted_document().plaintext;
+        let plaintext = self.extracted_document().only_piece().text();
 
         let sentences = self.sentence_boundaries();
         let touched = overlapping_indices(sentences, &snapped);
@@ -265,7 +266,7 @@ impl<D: Document> SegmentedDocument<D> {
             return *selected;
         }
 
-        let plaintext = &self.extracted_document().plaintext;
+        let plaintext = self.extracted_document().only_piece().text();
         let words = self.word_boundaries();
         let mut enclosing = Range::from(
             sentences[touched.start].start.min(selected.start)

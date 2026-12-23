@@ -1,5 +1,6 @@
 use proptest::prelude::*;
 
+use crate::PieceId;
 use crate::txt::TxtDocument;
 
 use super::{Document, LanguageIdentifier, LanguageTag, TextOffset, segment_spans, text_span};
@@ -19,10 +20,11 @@ fn segments_plaintext_into_utf8_word_and_sentence_spans() {
         &[text_span(2, 8), text_span(10, 17)]
     );
     let extracted = segmented.extracted_document();
-    assert_eq!(extracted.plaintext, plaintext);
+    let piece = extracted.piece(PieceId::new(0)).unwrap();
+    assert_eq!(piece.text(), plaintext);
     let offset = TextOffset(7);
     assert_eq!(
-        extracted.source_map.get_text_offsets(offset),
+        piece.source_map().get_text_offsets(offset),
         (Some(offset), Some(offset))
     );
 }
