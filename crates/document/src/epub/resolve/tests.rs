@@ -2,6 +2,8 @@ use super::super::archive::tests::book;
 use super::super::cfi::{EpubCfi, IdAssertion, Offset, TextAssertion};
 use super::{CfiResolveError, EpubDocument, EpubResolver, ResolvedEpubCfi};
 use crate::{Document, PieceId, TextOffset};
+use std::collections::HashSet;
+
 use proptest::prelude::*;
 
 fn single_body(body: &str) -> EpubDocument {
@@ -449,5 +451,72 @@ proptest! {
         ))
         .unwrap();
         prop_assert_eq!(resolver.resolve(&plain).unwrap(), resolver.resolve(&asserted).unwrap());
+    }
+}
+
+proptest! {
+    #[test]
+    fn every_text_chunk_offset_is_valid_and_ordered(
+        first in doc_text(),
+        nodes in proptest::collection::vec(doc_node(), 0..=5),
+    ) {
+        let mut body = first;
+        render_nodes(&nodes, &mut body);
+        let document = document_from_body(&body);
+        let extracted = document.extract().unwrap();
+        let piece = extracted.piece(PieceId::new(0)).unwrap();
+        let map = piece.source_map();
+        let text = piece.text();
+        let mut resolver = document.resolver().unwrap();
+        let mut seen_chunks = HashSet::new();
+
+        for byte in text
+            .char_indices()
+            .map(|(offset, _)| offset)
+            .chain([text.len()])
+        {
+            let (before, after) = map.get_source_locations(TextOffset(byte as u64));
+            for location in [before, after].into_iter().flatten() {
+                let EpubCfi::Point(mut path) = EpubCfi::parse(&location.cfi.to_string()).unwrap()
+                else {
+                    panic!("expected a point");
+                };
+                path.offset = None;
+                if !seen_chunks.insert(EpubCfi::Point(path.clone()).to_string()) {
+                    continue;
+                }
+
+                let mut base_offset = None;
+                for utf16_offset in 0u32..=10_000 {
+                    let mut point = path.clone();
+                    point.offset = Some(Offset::Character {
+                        utf16_offset,
+                        text_assertion: None,
+                    });
+                    match resolver.resolve(&EpubCfi::Point(point)) {
+                        Ok(ResolvedEpubCfi::Point(resolved)) => {
+                            let base = *base_offset.get_or_insert(resolved.source_utf16_offset);
+                            prop_assert_eq!(
+                                resolved.source_utf16_offset,
+                                base + utf16_offset as usize
+                            );
+                        }
+                        Ok(ResolvedEpubCfi::Range(_)) => {
+                            prop_assert!(false, "point resolved as a range");
+                            break;
+                        }
+                        Err(CfiResolveError::OffsetOutOfBounds { offset, length }) => {
+                            prop_assert_eq!(offset, utf16_offset);
+                            prop_assert_eq!(length + 1, utf16_offset as usize);
+                            break;
+                        }
+                        Err(error) => {
+                            prop_assert!(false, "unexpected resolution error: {error}");
+                            break;
+                        }
+                    }
+                }
+            }
+        }
     }
 }
