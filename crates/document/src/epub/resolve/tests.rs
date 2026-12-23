@@ -668,3 +668,32 @@ proptest! {
         prop_assert_eq!(fresh, anchors[0].1.clone());
     }
 }
+
+proptest! {
+    #[test]
+    fn arbitrary_documents_and_cfis_never_panic(
+        first in doc_text(),
+        nodes in proptest::collection::vec(doc_node(), 0..=5),
+        input in any::<String>(),
+    ) {
+        let mut body = first;
+        render_nodes(&nodes, &mut body);
+        let document = document_from_body(&body);
+        let mut resolver = document.resolver().unwrap();
+        let Ok(cfi) = EpubCfi::parse(&input) else {
+            return Ok(());
+        };
+        if let Ok(result) = resolver.resolve(&cfi) {
+            match (&cfi, result) {
+                (EpubCfi::Point(_), ResolvedEpubCfi::Point(_)) => {}
+                (EpubCfi::Range(_), ResolvedEpubCfi::Range(range)) => {
+                    prop_assert!(range.start < range.end);
+                    prop_assert!(
+                        EpubDocument::source_distance(&range.start, &range.end).is_some()
+                    );
+                }
+                _ => prop_assert!(false, "resolution variant did not match the input CFI"),
+            }
+        }
+    }
+}
