@@ -1,10 +1,13 @@
 //! Resolves EPUB CFI points and ranges against an immutable archive.
 
+use std::convert::Infallible;
+
 use thiserror::Error;
 
 use super::archive::{Archive, SpineLookup, parse_xml};
 use super::cfi::{CfiPath, CfiRange, EpubCfi, Offset, Step};
 use super::{EpubDocument, EpubError, EpubLocation, XHTML_NS};
+use crate::anchor::{AnchorCache, AnchorResolver};
 use content::ContentIndex;
 
 #[cfg(test)]
@@ -145,6 +148,32 @@ fn extend_path(parent: &CfiPath, steps: &[Step], offset: &Option<Offset>) -> Cfi
     }
 }
 
+/// Per-document cache keyed by CFI and resolving to source locations.
+pub type EpubCfiCache<'a> = AnchorCache<EpubCfi, ResolvedEpubCfi, EpubAnchorResolver<'a>>;
+
+/// Adapts the EPUB CFI resolver to the generic anchor cache.
+pub struct EpubAnchorResolver<'a> {
+    resolver: EpubResolver<'a>,
+}
+
+impl<'a> EpubAnchorResolver<'a> {
+    /// Opens the archive and prepares a CFI resolver for anchoring.
+    pub fn new(bytes: &'a [u8]) -> Result<Self, EpubError> {
+        Ok(Self {
+            resolver: EpubResolver::new(bytes)?,
+        })
+    }
+}
+
+impl AnchorResolver<EpubCfi, ResolvedEpubCfi> for EpubAnchorResolver<'_> {
+    type Error = CfiResolveError;
+    type BatchError = Infallible;
+
+    fn resolve(&mut self, anchor: &EpubCfi) -> Result<ResolvedEpubCfi, Self::Error> {
+        self.resolver.resolve(anchor)
+    }
+}
+
 impl EpubDocument {
     /// Creates a reusable resolver borrowing this document's archive bytes.
     pub fn resolver(&self) -> Result<EpubResolver<'_>, EpubError> {
@@ -154,5 +183,10 @@ impl EpubDocument {
     /// Resolves one parsed CFI using a fresh resolver.
     pub fn resolve_cfi(&self, cfi: &EpubCfi) -> Result<ResolvedEpubCfi, CfiResolveError> {
         self.resolver()?.resolve(cfi)
+    }
+
+    /// Creates an empty per-document CFI anchor cache.
+    pub fn cfi_cache(&self) -> Result<EpubCfiCache<'_>, EpubError> {
+        Ok(AnchorCache::new(EpubAnchorResolver::new(&self.bytes)?))
     }
 }

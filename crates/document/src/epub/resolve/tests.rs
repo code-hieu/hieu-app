@@ -697,3 +697,33 @@ proptest! {
         }
     }
 }
+
+#[test]
+fn cfi_anchor_cache_preloads_and_resolves_lazily() {
+    let document = single_body(r#"<p id="p">alpha</p>"#);
+    let first = EpubCfi::parse("epubcfi(/6/2!/2/2[p]/1:1)").unwrap();
+    let second = EpubCfi::parse("epubcfi(/6/2!/2/2[p]/1:3)").unwrap();
+    let invalid = EpubCfi::parse("epubcfi(/6/2!/2/2[wrong]/1:1)").unwrap();
+    let expected_first = document.resolve_cfi(&first).unwrap();
+    let expected_second = document.resolve_cfi(&second).unwrap();
+    let mut cache = document.cfi_cache().unwrap();
+
+    cache
+        .preload([first.clone(), invalid.clone(), first.clone()])
+        .unwrap();
+
+    assert_eq!(cache.get(&first).unwrap(), &expected_first);
+    let error = cache.get(&invalid).unwrap_err();
+    assert!(matches!(
+        error.as_ref(),
+        CfiResolveError::IdAssertionMismatch
+    ));
+    assert_eq!(cache.get(&second).unwrap(), &expected_second);
+    assert_eq!(cache.get(&first).unwrap(), &expected_first);
+    assert_eq!(cache.get(&second).unwrap(), &expected_second);
+    assert_eq!(cache.get(&first).unwrap(), &expected_first);
+    assert!(matches!(
+        cache.get(&invalid).unwrap_err().as_ref(),
+        CfiResolveError::IdAssertionMismatch
+    ));
+}
