@@ -24,10 +24,10 @@ fn single_chapter(body: &str) -> (String, SourceMap<EpubDocument>) {
 fn location_with_steps(
     steps: &[u32],
     utf16_offset: u32,
-    document_utf16_offset: usize,
+    source_utf16_offset: usize,
 ) -> EpubLocation {
     EpubLocation {
-        document_utf16_offset,
+        source_utf16_offset,
         cfi: EpubCfi::Point(CfiPath {
             package_steps: Vec::new(),
             content_steps: steps
@@ -460,7 +460,7 @@ struct ExpectedBuilder {
     plaintext: String,
     locations: Vec<EpubLocation>,
     text_nodes: Vec<ExpectedTextNode>,
-    document_utf16_offset: usize,
+    source_utf16_offset: usize,
 }
 
 impl ExpectedBuilder {
@@ -479,7 +479,7 @@ impl ExpectedBuilder {
                     let start_utf16 = u32::try_from(chunk_utf16_offset).unwrap();
                     let end_utf16 = u32::try_from(chunk_utf16_offset + utf16_len).unwrap();
                     let start = EpubLocation {
-                        document_utf16_offset: self.document_utf16_offset,
+                        source_utf16_offset: self.source_utf16_offset,
                         cfi: EpubCfi::Point(CfiPath {
                             package_steps: Vec::new(),
                             content_steps: steps.clone(),
@@ -490,7 +490,7 @@ impl ExpectedBuilder {
                         }),
                     };
                     let end = EpubLocation {
-                        document_utf16_offset: self.document_utf16_offset + utf16_len,
+                        source_utf16_offset: self.source_utf16_offset + utf16_len,
                         cfi: EpubCfi::Point(CfiPath {
                             package_steps: Vec::new(),
                             content_steps: steps,
@@ -511,7 +511,7 @@ impl ExpectedBuilder {
                         start,
                         end,
                     });
-                    self.document_utf16_offset += utf16_len;
+                    self.source_utf16_offset += utf16_len;
                     chunk_utf16_offset += utf16_len;
                 }
                 TestNode::Element { id, children, .. } => {
@@ -528,7 +528,7 @@ impl ExpectedBuilder {
                 TestNode::Hidden { children } => {
                     element_count += 1;
                     chunk_utf16_offset = 0;
-                    self.document_utf16_offset += text_utf16_len(children);
+                    self.source_utf16_offset += text_utf16_len(children);
                 }
                 TestNode::Comment(_) | TestNode::Pi(_) => {}
             }

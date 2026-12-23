@@ -19,7 +19,7 @@ fn piece(extracted: &ExtractedDocument<EpubDocument>) -> &ExtractedPiece<EpubDoc
 pub(crate) fn location(spine_index: usize, node: usize, utf16_offset: usize) -> EpubLocation {
     const NODE_STRIDE: usize = 1_000_000;
     EpubLocation {
-        document_utf16_offset: node * NODE_STRIDE + utf16_offset,
+        source_utf16_offset: node * NODE_STRIDE + utf16_offset,
         cfi: EpubCfi::Point(CfiPath {
             package_steps: vec![Step {
                 index: 2 * (spine_index + 1) as u32,
@@ -38,30 +38,113 @@ pub(crate) fn location(spine_index: usize, node: usize, utf16_offset: usize) -> 
 }
 
 #[test]
-fn separates_chapters_and_maps_their_original_spine_indices() {
+fn spine_items_become_pieces_and_non_spine_resources_are_excluded() {
     let extracted = EpubDocument::new(spine_order_book()).extract().unwrap();
+    let pieces: Vec<_> = extracted.pieces().collect();
+    assert_eq!(pieces.len(), 2);
+    assert_eq!(pieces[0].1.text(), "First");
+    assert_eq!(pieces[1].1.text(), "Notes");
 
-    let piece = piece(&extracted);
-    assert_eq!(piece.text(), "First\n\nNotes");
-    let (before, after) = piece.source_map().get_source_locations(TextOffset(6));
-    assert!(
-        before
-            == Some(cfi_location(
-                vec![test_step(6), test_step(2)],
-                vec![test_step(2), test_step(1)],
-                Some(5),
-                5,
-            ))
+    let first = cfi_location(
+        vec![test_step(6), test_step(2)],
+        vec![test_step(2), test_step(1)],
+        Some(0),
+        0,
     );
-    assert!(
-        after
-            == Some(cfi_location(
-                vec![test_step(6), test_step(6)],
-                vec![test_step(2), test_step(1)],
-                Some(0),
-                5,
-            ))
+    let notes = cfi_location(
+        vec![test_step(6), test_step(6)],
+        vec![test_step(2), test_step(1)],
+        Some(0),
+        0,
     );
+    assert_eq!(
+        pieces[0].1.source_map().get_source_locations(TextOffset(0)),
+        (Some(first.clone()), Some(first))
+    );
+    assert_eq!(
+        pieces[1].1.source_map().get_source_locations(TextOffset(0)),
+        (Some(notes.clone()), Some(notes))
+    );
+}
+
+#[test]
+fn repeated_spine_references_produce_distinct_pieces() {
+    let bytes = book(
+        r#"<item id="text" href="text.xhtml" media-type="application/xhtml+xml"/>"#,
+        r#"<itemref idref="text"/><itemref idref="text"/><itemref idref="text"/>"#,
+        &[("OPS/package/text.xhtml", b"<html><body>A</body></html>")],
+    );
+    let extracted = EpubDocument::new(bytes).extract().unwrap();
+    let pieces: Vec<_> = extracted.pieces().collect();
+
+    assert_eq!(pieces.len(), 3);
+    assert_eq!(pieces[0].1.text(), "A");
+    assert_eq!(pieces[1].1.text(), "A");
+    assert_eq!(pieces[2].1.text(), "A");
+    let first = cfi_location(
+        vec![test_step(6), test_step(2)],
+        vec![test_step(2), test_step(1)],
+        Some(0),
+        0,
+    );
+    let third = cfi_location(
+        vec![test_step(6), test_step(6)],
+        vec![test_step(2), test_step(1)],
+        Some(0),
+        0,
+    );
+    assert_eq!(
+        pieces[0].1.source_map().get_source_locations(TextOffset(0)),
+        (Some(first.clone()), Some(first))
+    );
+    assert_eq!(
+        pieces[2].1.source_map().get_source_locations(TextOffset(0)),
+        (Some(third.clone()), Some(third))
+    );
+}
+
+#[test]
+fn empty_body_produces_an_empty_piece() {
+    let bytes = book(
+        r#"<item id="first" href="first.xhtml" media-type="application/xhtml+xml"/>
+           <item id="empty" href="empty.xhtml" media-type="application/xhtml+xml"/>
+           <item id="last" href="last.xhtml" media-type="application/xhtml+xml"/>"#,
+        r#"<itemref idref="first"/><itemref idref="empty"/><itemref idref="last"/>"#,
+        &[
+            ("OPS/package/first.xhtml", b"<html><body>A</body></html>"),
+            ("OPS/package/empty.xhtml", b"<html><body></body></html>"),
+            ("OPS/package/last.xhtml", b"<html><body>B</body></html>"),
+        ],
+    );
+    let extracted = EpubDocument::new(bytes).extract().unwrap();
+    let pieces: Vec<_> = extracted.pieces().collect();
+
+    assert_eq!(pieces.len(), 3);
+    assert_eq!(pieces[0].1.text(), "A");
+    assert_eq!(pieces[1].1.text(), "");
+    assert_eq!(pieces[2].1.text(), "B");
+    assert_eq!(
+        pieces[1].1.source_map().get_source_locations(TextOffset(0)),
+        (None, None)
+    );
+}
+
+#[test]
+fn fallback_xhtml_produces_one_piece_for_the_spine_occurrence() {
+    let bytes = book(
+        r#"<item id="foreign" href="image.svg" media-type="image/svg+xml" fallback="text"/>
+           <item id="text" href="text.xhtml" media-type="application/xhtml+xml"/>"#,
+        r#"<itemref idref="foreign"/>"#,
+        &[(
+            "OPS/package/text.xhtml",
+            b"<html><body>fallback</body></html>",
+        )],
+    );
+    let extracted = EpubDocument::new(bytes).extract().unwrap();
+    let pieces: Vec<_> = extracted.pieces().collect();
+
+    assert_eq!(pieces.len(), 1);
+    assert_eq!(pieces[0].1.text(), "fallback");
 }
 
 #[test]
@@ -162,24 +245,56 @@ proptest! {
         language in proptest::sample::select(vec!["en", "fr-CA", "ja", "th", "zh-Hant", "ar"]),
     ) {
         let zip = book_with_inline_and_chapter_boundaries(first, second, third, whitespace);
-        let epub = EpubDocument::new(zip).extract().unwrap();
-        let expected = format!("Read this {first}.\n\n{second} {third}!");
-        let epub_text = piece(&epub).text();
-        prop_assert_eq!(epub_text, expected.as_str());
-        let txt = TxtDocument::new(epub_text).extract().unwrap();
         let language = language.parse::<LanguageTag>().unwrap();
-        let epub = epub.segment(Some(language.clone()));
-        let txt = txt.segment(Some(language));
+        let segmented = EpubDocument::new(zip)
+            .extract()
+            .unwrap()
+            .segment(Some(language.clone()));
+        let expected = [format!("Read this {first}."), format!("{second} {third}!")];
+        let extracted = segmented.extracted_document();
+        let pieces: Vec<_> = extracted.pieces().collect();
+        prop_assert_eq!(pieces.len(), expected.len());
 
-        prop_assert_eq!(epub.word_boundaries(PIECE).unwrap(), txt.word_boundaries(PIECE).unwrap());
-        prop_assert_eq!(epub.sentence_boundaries(PIECE).unwrap(), txt.sentence_boundaries(PIECE).unwrap());
+        for (index, (piece_id, extracted_piece)) in pieces.iter().enumerate() {
+            prop_assert_eq!(extracted_piece.text(), expected[index].as_str());
+            let txt = TxtDocument::new(extracted_piece.text())
+                .extract()
+                .unwrap()
+                .segment(Some(language.clone()));
+            prop_assert_eq!(
+                segmented.word_boundaries(*piece_id),
+                txt.word_boundaries(PIECE)
+            );
+            prop_assert_eq!(
+                segmented.sentence_boundaries(*piece_id),
+                txt.sentence_boundaries(PIECE)
+            );
 
-        let extracted = epub.extracted_document();
-        let map = piece(extracted).source_map();
+            let map = extracted_piece.source_map();
+            for span in segmented
+                .word_boundaries(*piece_id)
+                .unwrap()
+                .iter()
+                .chain(segmented.sentence_boundaries(*piece_id).unwrap())
+            {
+                let (_, start) = map.get_source_locations(span.start);
+                let (end, _) = map.get_source_locations(span.end);
+                prop_assert!(
+                    start.is_some() && end.is_some(),
+                    "missing source endpoint for {:?}", span,
+                );
+                let (start, end) = (start.unwrap(), end.unwrap());
+                prop_assert!(start < end, "source endpoints out of order for {:?}", span);
+                prop_assert_eq!(map.get_text_offsets(start), (Some(span.start), Some(span.start)));
+                prop_assert_eq!(map.get_text_offsets(end), (Some(span.end), Some(span.end)));
+            }
+        }
+
+        let map = pieces[0].1.source_map();
         let read_end = TextOffset("Read".len() as u64);
         let this_start = TextOffset("Read ".len() as u64);
-        prop_assert!(epub.word_boundaries(PIECE).unwrap().iter().any(|span| span.end == read_end));
-        prop_assert!(epub.word_boundaries(PIECE).unwrap().iter().any(|span| span.start == this_start));
+        prop_assert!(segmented.word_boundaries(PIECE).unwrap().iter().any(|span| span.end == read_end));
+        prop_assert!(segmented.word_boundaries(PIECE).unwrap().iter().any(|span| span.start == this_start));
         let package = vec![test_step(6), test_step(2)];
         let (read_end_before, read_end_after) = map.get_source_locations(read_end);
         prop_assert!(
@@ -213,25 +328,12 @@ proptest! {
         prop_assert!(
             this_start_after
                 == Some(cfi_location(
-                    package.clone(),
+                    package,
                     vec![test_step(2), test_step(2), test_step(6), test_step(1)],
                     Some(0),
                     5,
                 ))
         );
-
-        for span in epub.word_boundaries(PIECE).unwrap().iter().chain(epub.sentence_boundaries(PIECE).unwrap()) {
-            let (_, start) = map.get_source_locations(span.start);
-            let (end, _) = map.get_source_locations(span.end);
-            prop_assert!(
-                start.is_some() && end.is_some(),
-                "missing source endpoint for {:?}", span,
-            );
-            let (start, end) = (start.unwrap(), end.unwrap());
-            prop_assert!(start < end, "source endpoints out of order for {:?}", span);
-            prop_assert_eq!(map.get_text_offsets(start), (Some(span.start), Some(span.start)));
-            prop_assert_eq!(map.get_text_offsets(end), (Some(span.end), Some(span.end)));
-        }
     }
 }
 
@@ -253,10 +355,10 @@ pub(crate) fn cfi_location(
     package_steps: Vec<Step>,
     content_steps: Vec<Step>,
     utf16_offset: Option<u32>,
-    document_utf16_offset: usize,
+    source_utf16_offset: usize,
 ) -> EpubLocation {
     EpubLocation {
-        document_utf16_offset,
+        source_utf16_offset,
         cfi: EpubCfi::Point(CfiPath {
             package_steps,
             content_steps,
@@ -269,9 +371,10 @@ pub(crate) fn cfi_location(
 }
 
 #[test]
-fn location_ordering_uses_whole_document_offset_primarily() {
-    let earlier = cfi_location(vec![test_step(6)], vec![test_step(4)], Some(99), 10);
-    let later = cfi_location(vec![test_step(2)], vec![test_step(2)], Some(0), 11);
+fn location_ordering_uses_piece_offset_primarily() {
+    let package = vec![test_step(6), test_step(2)];
+    let earlier = cfi_location(package.clone(), vec![test_step(4)], Some(99), 10);
+    let later = cfi_location(package, vec![test_step(2)], Some(0), 11);
 
     assert!(earlier < later);
     assert!(later > earlier);
@@ -312,21 +415,22 @@ fn location_ordering_breaks_offset_ties_by_cfi_path() {
 }
 
 #[test]
-fn location_ordering_compares_package_before_content_steps() {
-    let first_spine_later_content = cfi_location(
+fn source_distance_rejects_different_spine_occurrences() {
+    let first = cfi_location(
         vec![test_step(6), test_step(2)],
         vec![test_step(4)],
         Some(0),
         7,
     );
-    let second_spine_earlier_content = cfi_location(
+    let second = cfi_location(
         vec![test_step(6), test_step(4)],
         vec![test_step(2)],
         Some(0),
         7,
     );
 
-    assert!(first_spine_later_content < second_spine_earlier_content);
+    assert_eq!(EpubDocument::source_distance(&first, &second), None);
+    assert_eq!(EpubDocument::source_distance(&second, &first), None);
 }
 
 #[test]
@@ -417,8 +521,8 @@ fn generated_location() -> impl Strategy<Value = EpubLocation> {
         proptest::option::of(0u32..=32),
         0usize..=64,
     )
-        .prop_map(|(package, content, offset, document_offset)| {
-            cfi_location(package, content, offset, document_offset)
+        .prop_map(|(package, content, offset, source_offset)| {
+            cfi_location(package, content, offset, source_offset)
         })
 }
 
@@ -494,12 +598,12 @@ fn spec_case_comments_and_processing_instructions_share_one_character_chunk() {
     let map = piece.source_map();
     assert_eq!(piece.text(), "alphabetagamma");
 
-    let location_at = |utf16_offset: u32, document_offset: usize| {
+    let location_at = |utf16_offset: u32, source_offset: usize| {
         cfi_location(
             vec![test_step(6), test_step(2)],
             vec![test_step(2), test_step(2), test_step(1)],
             Some(utf16_offset),
-            document_offset,
+            source_offset,
         )
     };
 
@@ -528,7 +632,7 @@ fn spec_case_comments_and_processing_instructions_share_one_character_chunk() {
 }
 
 #[test]
-fn spec_case_spine_boundaries_order_by_package_steps() {
+fn spec_case_spine_boundaries_produce_independent_pieces() {
     let bytes = book(
         r#"<item id="first" href="first.xhtml" media-type="application/xhtml+xml"/>
            <item id="second" href="second.xhtml" media-type="application/xhtml+xml"/>"#,
@@ -539,9 +643,10 @@ fn spec_case_spine_boundaries_order_by_package_steps() {
         ],
     );
     let extracted = EpubDocument::new(bytes).extract().unwrap();
-    let piece = piece(&extracted);
-    let map = piece.source_map();
-    assert_eq!(piece.text(), "A\n\nB");
+    let first = extracted.piece(PieceId::new(0)).unwrap();
+    let second = extracted.piece(PieceId::new(1)).unwrap();
+    assert_eq!(first.text(), "A");
+    assert_eq!(second.text(), "B");
 
     let first_end = cfi_location(
         vec![test_step(6), test_step(2)],
@@ -553,15 +658,22 @@ fn spec_case_spine_boundaries_order_by_package_steps() {
         vec![test_step(6), test_step(4)],
         vec![test_step(2), test_step(1)],
         Some(0),
-        1,
+        0,
     );
     assert_eq!(first_end.cfi.to_string(), "epubcfi(/6/2!/2/1:1)");
     assert_eq!(second_start.cfi.to_string(), "epubcfi(/6/4!/2/1:0)");
     assert_eq!(
-        map.get_source_locations(TextOffset(2)),
-        (Some(first_end.clone()), Some(second_start.clone()))
+        first.source_map().get_source_locations(TextOffset(1)),
+        (Some(first_end.clone()), Some(first_end.clone()))
     );
-    assert!(first_end < second_start);
+    assert_eq!(
+        second.source_map().get_source_locations(TextOffset(0)),
+        (Some(second_start.clone()), Some(second_start.clone()))
+    );
+    assert_eq!(
+        EpubDocument::source_distance(&first_end, &second_start),
+        None
+    );
 }
 
 #[test]

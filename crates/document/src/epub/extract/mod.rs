@@ -35,7 +35,7 @@ pub(super) struct ExtractedText {
     text: String,
     source_map: SourceMap<EpubDocument>,
     pending: Pending,
-    document_utf16_offset: usize,
+    source_utf16_offset: usize,
 }
 
 impl Default for ExtractedText {
@@ -45,7 +45,7 @@ impl Default for ExtractedText {
             text: String::new(),
             source_map: SourceMap::empty(),
             pending: Pending::default(),
-            document_utf16_offset: 0,
+            source_utf16_offset: 0,
         }
     }
 }
@@ -87,14 +87,12 @@ enum Visit<'a, 'input> {
 }
 
 impl ExtractedText {
-    /// Appends a body at its original spine index and requests a paragraph
-    /// break before its text. Call in spine order.
+    /// Extracts one body into this piece, with source offsets starting at zero.
     pub(super) fn push_body(
         &mut self,
         base_cfi: &CfiPath,
         body: Node<'_, '_>,
     ) -> Result<(), EpubError> {
-        self.request(Separator::Paragraph);
         self.read_body(body, base_cfi)
     }
 
@@ -154,10 +152,10 @@ impl ExtractedText {
                             text_assertion: None,
                         }),
                     };
-                    self.document_utf16_offset = self.read_text(
+                    self.source_utf16_offset = self.read_text(
                         text,
                         &mut text_cfi,
-                        self.document_utf16_offset,
+                        self.source_utf16_offset,
                         context.preformatted,
                     )?;
                 }
@@ -171,7 +169,7 @@ impl ExtractedText {
                     )
                 {
                     for descendant in node.descendants().filter(Node::is_text) {
-                        self.document_utf16_offset += descendant
+                        self.source_utf16_offset += descendant
                             .text()
                             .map_or(0, |text| text.encode_utf16().count());
                     }
@@ -262,16 +260,16 @@ impl ExtractedText {
         &mut self,
         text: &str,
         cfi: &mut CfiPath,
-        mut document_utf16_offset: usize,
+        mut source_utf16_offset: usize,
         preformatted: bool,
     ) -> Result<usize, EpubError> {
         if text.is_empty() {
-            return Ok(document_utf16_offset);
+            return Ok(source_utf16_offset);
         }
         if preformatted {
             self.flush()?;
-            self.emit(text, location(cfi, document_utf16_offset))?;
-            return Ok(document_utf16_offset + text.encode_utf16().count());
+            self.emit(text, location(cfi, source_utf16_offset))?;
+            return Ok(source_utf16_offset + text.encode_utf16().count());
         }
 
         let mut whitespace = text.match_indices(is_collapsible_space).peekable();
@@ -290,26 +288,26 @@ impl ExtractedText {
             if run_start < start {
                 let run = &text[run_start..start];
                 self.flush()?;
-                self.emit(run, location(cfi, document_utf16_offset))?;
+                self.emit(run, location(cfi, source_utf16_offset))?;
                 let utf16_len = run.encode_utf16().count();
-                document_utf16_offset += utf16_len;
+                source_utf16_offset += utf16_len;
                 advance_cfi_offset(cfi, utf16_len);
             }
             let untouched_space = single_space && self.pending.separator == Separator::None;
             self.request(Separator::Space);
             self.pending.space_location =
-                untouched_space.then(|| location(cfi, document_utf16_offset));
+                untouched_space.then(|| location(cfi, source_utf16_offset));
             let utf16_len = end - start;
-            document_utf16_offset += utf16_len;
+            source_utf16_offset += utf16_len;
             advance_cfi_offset(cfi, utf16_len);
             run_start = end;
         }
         if run_start < text.len() {
             self.flush()?;
-            self.emit(&text[run_start..], location(cfi, document_utf16_offset))?;
-            document_utf16_offset += text[run_start..].encode_utf16().count();
+            self.emit(&text[run_start..], location(cfi, source_utf16_offset))?;
+            source_utf16_offset += text[run_start..].encode_utf16().count();
         }
-        Ok(document_utf16_offset)
+        Ok(source_utf16_offset)
     }
 
     /// Keeps the strongest separator request and clears the saved space source
@@ -363,10 +361,10 @@ impl ExtractedText {
     }
 }
 
-/// Builds a source location from a point CFI and whole-document offset.
-fn location(cfi: &CfiPath, document_utf16_offset: usize) -> EpubLocation {
+/// Builds a source location from a point CFI and piece-local offset.
+fn location(cfi: &CfiPath, source_utf16_offset: usize) -> EpubLocation {
     EpubLocation {
-        document_utf16_offset,
+        source_utf16_offset,
         cfi: EpubCfi::Point(cfi.clone()),
     }
 }

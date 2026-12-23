@@ -10,7 +10,7 @@ ci:
 
 # Run all Rust workspace tests.
 test-backend:
-    cargo test --workspace --locked
+    cargo nextest run --workspace --locked
 
 # Run all opt-in live provider smoke tests from .env.
 test-live:

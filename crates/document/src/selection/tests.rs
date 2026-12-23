@@ -808,22 +808,23 @@ PIECE,
         context_sentences in 0usize..4,
     ) {
         let book = book_with_inline_and_chapter_boundaries(first, second, third, whitespace);
-        let epub = EpubDocument::new(book).extract().unwrap();
-        let epub_text = epub.piece(PieceId::new(0)).unwrap().text();
-        let txt = TxtDocument::new(epub_text).extract().unwrap();
+        let extracted = EpubDocument::new(book).extract().unwrap();
+        let plaintext = extracted.piece(PIECE).unwrap().text().to_owned();
+        let txt = TxtDocument::new(plaintext.as_str()).extract().unwrap();
         let language = language.parse::<LanguageTag>().unwrap();
-        let epub = epub.segment(Some(language.clone()));
+        let epub = extracted.segment(Some(language.clone()));
         let txt = txt.segment(Some(language));
         let extracted = epub.extracted_document();
-        let piece = extracted.piece(PieceId::new(0)).unwrap();
+        let piece = extracted.piece(PIECE).unwrap();
         let plaintext = piece.text();
         let map = piece.source_map();
         let document_end = TextOffset(plaintext.len() as u64);
         let document_chars = plaintext.chars().count();
 
         // Draw arbitrary equivalent positions only from exact anchors. Exercise
-        // generated and collapsed separators separately, with explicit offsets.
-        let exact: Vec<_> = plaintext.char_indices()
+        // generated and collapsed whitespace separately, with explicit offsets.
+        let exact: Vec<_> = plaintext
+            .char_indices()
             .map(|(offset, _)| TextOffset(offset as u64))
             .chain(std::iter::once(document_end))
             .filter_map(|offset| {
@@ -863,23 +864,9 @@ PIECE,
         );
         let this_end = TextOffset("Read this".len() as u64);
         let first_start = TextOffset("Read this ".len() as u64);
-        let chapter_end = TextOffset(plaintext.find("\n\n").unwrap() as u64);
-        let next_chapter = TextOffset(chapter_end.0 + 2);
-        let (chapter_end_source, next_chapter_source) =
-            map.get_source_locations(TextOffset(chapter_end.0 + 1));
-        let chapter_end_source = chapter_end_source.unwrap();
-        let next_chapter_source = next_chapter_source.unwrap();
         prop_assert_eq!(
             map.get_text_offsets(collapsed_whitespace.clone()),
             (Some(this_end), Some(first_start)),
-        );
-        prop_assert_eq!(
-            map.get_text_offsets(chapter_end_source.clone()),
-            (Some(chapter_end), Some(chapter_end)),
-        );
-        prop_assert_eq!(
-            map.get_text_offsets(next_chapter_source.clone()),
-            (Some(next_chapter), Some(next_chapter)),
         );
 
         for (start_source, end_source, start, end) in [
@@ -887,8 +874,6 @@ PIECE,
             (&read_caret, &read_caret, TextOffset(1), TextOffset(1)),
             (&this_caret, &this_caret, TextOffset(6), TextOffset(6)),
             (&this_caret, &collapsed_whitespace, TextOffset(6), this_end),
-            (&collapsed_whitespace, &chapter_end_source, first_start, chapter_end),
-            (&chapter_end_source, &next_chapter_source, chapter_end, next_chapter),
             (&this_caret, &exact.last().unwrap().1, TextOffset(6), document_end),
         ] {
             let (anchor_source, focus_source, anchor, focus) = if backwards {
@@ -901,19 +886,24 @@ PIECE,
                 (document_chars, document_chars),
             ] {
                 let epub_result = epub.select(
-PIECE,
+                    PIECE,
                     anchor_source.clone(),
                     focus_source.clone(),
                     selection_budget,
                     context_sentences,
                     context_budget,
                 );
-                let txt_result = txt.select(PIECE, anchor, focus, selection_budget, context_sentences, context_budget);
-                if start == chapter_end && end == next_chapter {
-                    prop_assert!(epub_result.is_none(), "drag covers only a generated separator");
-                }
-                prop_assert_eq!(epub_result.is_some(), txt_result.is_some(), "request {:?}", (anchor, focus));
-                let (Some(epub_result), Some(txt_result)) = (epub_result, txt_result) else { continue };
+                let txt_result =
+                    txt.select(PIECE, anchor, focus, selection_budget, context_sentences, context_budget);
+                prop_assert_eq!(
+                    epub_result.is_some(),
+                    txt_result.is_some(),
+                    "request {:?}",
+                    (anchor, focus)
+                );
+                let (Some(epub_result), Some(txt_result)) = (epub_result, txt_result) else {
+                    continue;
+                };
 
                 prop_assert_eq!(epub_result.requested.text, txt_result.requested.text);
                 for (epub_range, txt_range) in [

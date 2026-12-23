@@ -6,7 +6,7 @@ use thiserror::Error;
 use zip::result::ZipError;
 
 use super::source_map::MapRunError;
-use super::{Document, DocumentMetadata, ExtractedDocument, SourceMap, TextOffset};
+use super::{Document, DocumentMetadata, ExtractedDocument, ExtractedPiece, SourceMap, TextOffset};
 use archive::Archive;
 use cfi::{CfiPath, EpubCfi, Offset};
 use extract::ExtractedText;
@@ -20,22 +20,38 @@ pub(super) mod tests;
 
 const XHTML_NS: &str = "http://www.w3.org/1999/xhtml";
 
-/// A point in an EPUB content document, identified by its CFI and a cached
-/// whole-document UTF-16 offset for ordering and arithmetic.
+/// A point in one extracted EPUB piece, identified by its CFI and a cached
+/// UTF-16 offset from the beginning of that piece's source text.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EpubLocation {
-    document_utf16_offset: usize,
+    source_utf16_offset: usize,
     cfi: EpubCfi,
 }
 
+impl EpubLocation {
+    /// Whether both locations belong to the same extracted spine occurrence.
+    fn same_source_piece(&self, other: &Self) -> bool {
+        match (&self.cfi, &other.cfi) {
+            (EpubCfi::Point(left), EpubCfi::Point(right)) => {
+                left.package_steps == right.package_steps
+            }
+            (EpubCfi::Range(left), EpubCfi::Range(right)) => {
+                left.parent.package_steps == right.parent.package_steps
+            }
+            _ => false,
+        }
+    }
+}
+
 impl Ord for EpubLocation {
-    /// Orders locations primarily by their whole-document UTF-16 offset, using
-    /// the point CFI path as a deterministic tie-break for shared boundaries.
+    /// Orders locations within one extracted piece by their local UTF-16 offset,
+    /// using the point CFI path as a deterministic tie-break for shared
+    /// boundaries.
     ///
     /// This is only a valid document order under the invariants of our
     /// extraction:
-    /// - Both locations belong to the same extracted EPUB document.
-    /// - `document_utf16_offset` is assigned monotonically in document order.
+    /// - Both locations belong to the same extracted piece.
+    /// - `source_utf16_offset` is assigned monotonically in that piece.
     /// - CFI paths use the EPUB CFI child-element and character-chunk numbering
     ///   in document order for this extractor.
     /// - Point CFIs have package steps followed by content steps and, for text
@@ -49,8 +65,8 @@ impl Ord for EpubLocation {
     /// CFIs from different publications or extraction conventions are outside
     /// its contract.
     fn cmp(&self, other: &Self) -> Ordering {
-        self.document_utf16_offset
-            .cmp(&other.document_utf16_offset)
+        self.source_utf16_offset
+            .cmp(&other.source_utf16_offset)
             .then_with(|| compare_cfi(&self.cfi, &other.cfi))
     }
 }
@@ -203,17 +219,21 @@ impl Document for EpubDocument {
     type SourceLocation = EpubLocation;
     type Error = EpubError;
 
-    /// Reads package metadata and extracts XHTML bodies in spine order,
-    /// mapping plaintext back to their source locations.
+    /// Reads package metadata and extracts each XHTML body in spine order as
+    /// its own piece, mapping its plaintext back to source locations local to
+    /// that piece.
     fn extract(&self) -> Result<ExtractedDocument<Self>, Self::Error> {
         let (mut archive, metadata) = Archive::open(&self.bytes)?;
-        let mut extracted = ExtractedText::default();
-        archive.for_each_xhtml_body(|_, base_cfi, body| extracted.push_body(base_cfi, body))?;
-        let (plaintext, source_map) = extracted.finish();
+        let mut pieces = Vec::new();
+        archive.for_each_xhtml_body(|_, base_cfi, body| {
+            let mut extracted = ExtractedText::default();
+            extracted.push_body(base_cfi, body)?;
+            let (plaintext, source_map) = extracted.finish();
+            pieces.push(ExtractedPiece::new(plaintext, source_map));
+            Ok(())
+        })?;
 
-        Ok(ExtractedDocument::from_single_piece(
-            metadata, plaintext, source_map,
-        ))
+        Ok(ExtractedDocument::from_pieces(metadata, pieces))
     }
 
     /// Counts the UTF-16 code units occupied by a decoded character.
@@ -221,13 +241,16 @@ impl Document for EpubDocument {
         character.len_utf16()
     }
 
-    /// Measures a forward whole-document UTF-16 distance.
+    /// Measures a forward UTF-16 distance within one extracted piece.
     fn source_distance(start: &EpubLocation, end: &EpubLocation) -> Option<usize> {
-        end.document_utf16_offset
-            .checked_sub(start.document_utf16_offset)
+        if !start.same_source_piece(end) {
+            return None;
+        }
+        end.source_utf16_offset
+            .checked_sub(start.source_utf16_offset)
     }
 
-    /// Adds a UTF-16 distance to a source location.
+    /// Adds a UTF-16 distance to a source location within one extracted piece.
     fn advance_source(start: &EpubLocation, distance: usize) -> Option<EpubLocation> {
         let advance = u32::try_from(distance).ok()?;
         let cfi = match &start.cfi {
@@ -249,7 +272,7 @@ impl Document for EpubDocument {
             EpubCfi::Range(_) => return None,
         };
         Some(EpubLocation {
-            document_utf16_offset: start.document_utf16_offset.checked_add(distance)?,
+            source_utf16_offset: start.source_utf16_offset.checked_add(distance)?,
             cfi,
         })
     }
