@@ -144,17 +144,35 @@ proptest! {
         let (plaintext, map) = single_chapter(&body);
         prop_assert_eq!(plaintext, expected);
 
+        let steps = |node: usize| {
+            if node == 0 {
+                vec![2, 1]
+            } else {
+                vec![2, 2 * node as u32, 1]
+            }
+        };
         let mut byte = 0;
+        let mut document_offset = 0;
         for (node, (fragment, _)) in fragments.iter().take(fragments.len() - 1).enumerate() {
             byte += fragment.len();
             let offset = TextOffset(byte as u64);
-            let left = location(0, node, fragment.encode_utf16().count());
-            let right = location(0, node + 1, 0);
+            let fragment_utf16 = fragment.encode_utf16().count();
+            let left = location_with_steps(
+                &steps(node),
+                fragment_utf16 as u32,
+                document_offset + fragment_utf16,
+            );
+            let right = location_with_steps(
+                &steps(node + 1),
+                0,
+                document_offset + fragment_utf16,
+            );
             let (before, after) = map.get_source_locations(offset);
             prop_assert!(before.as_ref() == Some(&left), "preceding node at join {}", node);
             prop_assert!(after.as_ref() == Some(&right), "following node at join {}", node);
             prop_assert_eq!(map.get_text_offsets(left), (Some(offset), Some(offset)));
             prop_assert_eq!(map.get_text_offsets(right), (Some(offset), Some(offset)));
+            document_offset += fragment_utf16;
         }
     }
 
@@ -278,10 +296,15 @@ proptest! {
         prop_assert_eq!(plaintext, format!("{paragraph}\n\n{preformatted}"));
 
         let source_whitespace_start = left.encode_utf16().count();
+        let preformatted_utf16 = preformatted.encode_utf16().count();
         let collapsed_start = TextOffset(left.len() as u64);
         let collapsed_end = TextOffset(collapsed_start.0 + 1);
         for offset in 1..whitespace.len() {
-            let loc = location(0, 0, source_whitespace_start + offset);
+            let loc = location_with_steps(
+                &[2, 1],
+                (source_whitespace_start + offset) as u32,
+                source_whitespace_start + offset,
+            );
             prop_assert_eq!(
                 map.get_text_offsets(loc),
                 (Some(collapsed_start), Some(collapsed_end)),
@@ -290,13 +313,31 @@ proptest! {
         }
 
         let (before, after) = map.get_source_locations(TextOffset(paragraph.len() as u64 + 1));
-        prop_assert!(before == Some(location(0, 0, preformatted.encode_utf16().count())));
-        prop_assert!(after == Some(location(0, 1, 0)));
+        prop_assert!(
+            before
+                == Some(location_with_steps(
+                    &[2, 1],
+                    preformatted_utf16 as u32,
+                    preformatted_utf16,
+                ))
+        );
+        prop_assert!(
+            after
+                == Some(location_with_steps(
+                    &[4, 1],
+                    0,
+                    preformatted_utf16,
+                ))
+        );
 
         let pre_whitespace_start = paragraph.len() + 2 + left.len();
         for offset in 0..=whitespace.len() {
             let byte = TextOffset((pre_whitespace_start + offset) as u64);
-            let loc = location(0, 1, source_whitespace_start + offset);
+            let loc = location_with_steps(
+                &[4, 1],
+                (source_whitespace_start + offset) as u32,
+                preformatted_utf16 + source_whitespace_start + offset,
+            );
             let (before, after) = map.get_source_locations(byte);
             prop_assert!(
                 before.as_ref() == Some(&loc) && after.as_ref() == Some(&loc),
