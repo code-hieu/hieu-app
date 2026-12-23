@@ -4,6 +4,7 @@ use std::io::{Cursor, Write};
 use proptest::prelude::*;
 use zip::{CompressionMethod, ZipWriter, write::SimpleFileOptions};
 
+use super::super::cfi::{IdAssertion, Step};
 use crate::LanguageTag;
 
 use super::{Archive, EpubError};
@@ -97,12 +98,84 @@ fn reads_metadata_and_visits_only_xhtml_in_spine_order() {
 
     let mut visits = Vec::new();
     archive
-        .for_each_xhtml_body(|index, body| {
+        .for_each_xhtml_body(|index, _, body| {
             visits.push((index, body.text().unwrap().to_owned()));
             Ok(())
         })
         .unwrap();
     assert_eq!(visits, [(0, "First".to_owned()), (2, "Notes".to_owned())]);
+}
+
+#[test]
+fn builds_package_cfi_prefixes_for_spine_items() {
+    let bytes = book(
+        r#"<item id="first" href="first.xhtml" media-type="application/xhtml+xml"/>
+           <item id="second" href="second.xhtml" media-type="application/xhtml+xml"/>"#,
+        r#"<itemref id="first-ref" idref="first"/><itemref idref="second"/>"#,
+        &[
+            (
+                "OPS/package/first.xhtml",
+                b"<html><body>First</body></html>",
+            ),
+            (
+                "OPS/package/second.xhtml",
+                b"<html><body>Second</body></html>",
+            ),
+        ],
+    );
+    let (mut archive, _) = Archive::open(&bytes).unwrap();
+    let mut prefixes = Vec::new();
+    archive
+        .for_each_xhtml_body(|index, prefix, _body| {
+            prefixes.push((
+                index,
+                prefix.package_steps.clone(),
+                prefix.content_steps.is_empty(),
+                prefix.offset.is_none(),
+            ));
+            Ok(())
+        })
+        .unwrap();
+
+    assert_eq!(prefixes.len(), 2);
+    assert_eq!(
+        prefixes[0],
+        (
+            0,
+            vec![
+                Step {
+                    index: 6,
+                    id_assertion: None,
+                },
+                Step {
+                    index: 2,
+                    id_assertion: Some(IdAssertion {
+                        id: "first-ref".to_owned(),
+                    }),
+                },
+            ],
+            true,
+            true,
+        )
+    );
+    assert_eq!(
+        prefixes[1],
+        (
+            1,
+            vec![
+                Step {
+                    index: 6,
+                    id_assertion: None,
+                },
+                Step {
+                    index: 4,
+                    id_assertion: None,
+                },
+            ],
+            true,
+            true,
+        )
+    );
 }
 
 #[test]
@@ -145,7 +218,7 @@ fn uses_local_xhtml_fallbacks_and_decodes_utf16_xml() {
     let (mut archive, _) = Archive::open(&bytes).unwrap();
     let mut visits = 0;
     archive
-        .for_each_xhtml_body(|index, body| {
+        .for_each_xhtml_body(|index, _, body| {
             assert_eq!(index, 0);
             assert_eq!(body.text(), Some("café"));
             visits += 1;
@@ -164,7 +237,7 @@ fn reports_invalid_entries_and_rejects_nonlocal_resource_paths() {
     let bytes = main_chapter(b"<html><body><p>unclosed</body></html>");
     let (mut archive, _) = Archive::open(&bytes).unwrap();
     assert!(matches!(
-        archive.for_each_xhtml_body(|_, _| Ok(())),
+        archive.for_each_xhtml_body(|_, _, _| Ok(())),
         Err(EpubError::Xml { path, .. }) if path == "OPS/package/main.xhtml"
     ));
     for href in [
@@ -178,7 +251,7 @@ fn reports_invalid_entries_and_rejects_nonlocal_resource_paths() {
         );
         let (mut archive, _) = Archive::open(&bytes).unwrap();
         assert!(matches!(
-            archive.for_each_xhtml_body(|_, _| Ok(())),
+            archive.for_each_xhtml_body(|_, _, _| Ok(())),
             Err(EpubError::Path(path)) if path == href
         ));
     }
@@ -197,7 +270,7 @@ fn accepts_legacy_doctypes_without_loading_or_expanding_dtd_entities() {
         let bytes = main_chapter(chapter.as_bytes());
         let (mut archive, _) = Archive::open(&bytes).unwrap();
         let mut text = None;
-        let result = archive.for_each_xhtml_body(|_, body| {
+        let result = archive.for_each_xhtml_body(|_, _, body| {
             text = body.text().map(str::to_owned);
             Ok(())
         });
@@ -229,7 +302,7 @@ fn shuffled_archive_orders() -> impl Strategy<Value = (usize, usize, Vec<usize>,
 fn visit_bodies(bytes: &[u8]) -> Result<Vec<(usize, String)>, EpubError> {
     let (mut archive, _) = Archive::open(bytes)?;
     let mut visits = Vec::new();
-    archive.for_each_xhtml_body(|index, body| {
+    archive.for_each_xhtml_body(|index, _, body| {
         visits.push((index, body.text().unwrap().to_owned()));
         Ok(())
     })?;
@@ -356,7 +429,7 @@ proptest! {
         let bytes = book(&manifest, r#"<itemref idref="link-0"/>"#, &entries);
         let (mut archive, _) = Archive::open(&bytes).unwrap();
         let mut visits = 0;
-        let result = archive.for_each_xhtml_body(|_, _| {
+        let result = archive.for_each_xhtml_body(|_, _, _| {
             visits += 1;
             Ok(())
         });

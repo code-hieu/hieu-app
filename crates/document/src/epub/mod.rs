@@ -108,7 +108,9 @@ impl Document for EpubDocument {
     fn extract(&self) -> Result<ExtractedDocument<Self>, Self::Error> {
         let (mut archive, metadata) = Archive::open(&self.bytes)?;
         let mut extracted = ExtractedText::default();
-        archive.for_each_xhtml_body(|spine_index, body| extracted.push_body(spine_index, body))?;
+        archive.for_each_xhtml_body(|spine_index, package_prefix, body| {
+            extracted.push_body(spine_index, package_prefix, body)
+        })?;
         let (plaintext, source_map) = extracted.finish();
 
         Ok(ExtractedDocument {

@@ -2,6 +2,7 @@
 
 use roxmltree::Node;
 
+use super::cfi::CfiPath;
 use super::{EpubDocument, EpubError, EpubLocation, SourceMap, TextNodeId, TextOffset, XHTML_NS};
 
 #[cfg(test)]
@@ -73,10 +74,11 @@ impl ExtractedText {
     pub(super) fn push_body(
         &mut self,
         spine_index: usize,
+        package_prefix: &CfiPath,
         body: Node<'_, '_>,
     ) -> Result<(), EpubError> {
         self.request(Separator::Paragraph);
-        self.read_body(body, spine_index)
+        self.read_body(body, spine_index, package_prefix)
     }
 
     /// Returns the plaintext and source map, discarding pending separators.
@@ -86,7 +88,12 @@ impl ExtractedText {
 
     /// Walks the body in document order. Text in skipped subtrees still counts
     /// toward later text-node IDs.
-    fn read_body(&mut self, body: Node<'_, '_>, spine_index: usize) -> Result<(), EpubError> {
+    fn read_body(
+        &mut self,
+        body: Node<'_, '_>,
+        spine_index: usize,
+        _package_prefix: &CfiPath,
+    ) -> Result<(), EpubError> {
         let mut next_text_node = 0;
         let mut stack = vec![Visit::Enter(body, TextContext::default())];
         while let Some(visit) = stack.pop() {

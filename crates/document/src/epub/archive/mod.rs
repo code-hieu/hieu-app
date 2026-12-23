@@ -12,6 +12,7 @@ use zip::ZipArchive;
 
 use crate::LanguageTag;
 
+use super::cfi::{CfiPath, IdAssertion, Step};
 use super::{DocumentMetadata, EpubError, XHTML_NS};
 
 #[cfg(test)]
@@ -28,7 +29,12 @@ pub(super) struct Archive<'a> {
     package_path: String,
     manifest: HashMap<String, Resource>,
     /// Keeps one slot per `itemref`, even when `idref` is missing.
-    spine: Vec<Option<String>>,
+    spine: Vec<SpineItem>,
+}
+
+struct SpineItem {
+    idref: Option<String>,
+    package_cfi: CfiPath,
 }
 
 /// A manifest item with an unresolved `href` and fallback ID, either of which
@@ -72,10 +78,25 @@ impl<'a> Archive<'a> {
                 ))
             })
             .collect();
+        let spine_step = root
+            .children()
+            .filter(Node::is_element)
+            .enumerate()
+            .find_map(|(index, node)| (node == spine).then(|| cfi_step(index, node)))
+            .ok_or_else(|| structure(&package_path, "missing spine element"))?;
         let spine = spine
             .children()
-            .filter(|&node| has_tag(node, "itemref", OPF_NS))
-            .map(|node| node.attribute("idref").map(str::to_owned))
+            .filter(Node::is_element)
+            .enumerate()
+            .filter(|&(_, node)| has_tag(node, "itemref", OPF_NS))
+            .map(|(index, node)| SpineItem {
+                idref: node.attribute("idref").map(str::to_owned),
+                package_cfi: CfiPath {
+                    package_steps: vec![spine_step.clone(), cfi_step(index, node)],
+                    content_steps: Vec::new(),
+                    offset: None,
+                },
+            })
             .collect();
         let metadata = child(root, "metadata", OPF_NS);
         let metadata_value = |name| {
@@ -115,10 +136,11 @@ impl<'a> Archive<'a> {
     /// fallback and stops on the first error, including visitor errors.
     pub(super) fn for_each_xhtml_body(
         &mut self,
-        mut visit: impl FnMut(usize, Node<'_, '_>) -> Result<(), EpubError>,
+        mut visit: impl FnMut(usize, &CfiPath, Node<'_, '_>) -> Result<(), EpubError>,
     ) -> Result<(), EpubError> {
-        for (spine_index, idref) in self.spine.iter().enumerate() {
-            let idref = idref
+        for (spine_index, item) in self.spine.iter().enumerate() {
+            let idref = item
+                .idref
                 .as_deref()
                 .ok_or_else(|| structure(&self.package_path, "spine item without idref"))?;
             let Some(href) = xhtml_resource(&self.manifest, idref, &self.package_path)? else {
@@ -133,9 +155,21 @@ impl<'a> Archive<'a> {
             }
             let body = child(root, "body", XHTML_NS)
                 .ok_or_else(|| structure(&path, "missing XHTML body"))?;
-            visit(spine_index, body)?;
+            visit(spine_index, &item.package_cfi, body)?;
         }
         Ok(())
+    }
+}
+
+/// Builds the CFI step for the child element at zero-based `index`.
+fn cfi_step(index: usize, node: Node<'_, '_>) -> Step {
+    let index = 2 * (index + 1);
+    Step {
+        index: u32::try_from(index).expect("parsed XML node limit keeps CFI steps within u32"),
+        id_assertion: node
+            .attribute("id")
+            .filter(|id| !id.is_empty())
+            .map(|id| IdAssertion { id: id.to_owned() }),
     }
 }
 

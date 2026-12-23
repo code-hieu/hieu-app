@@ -2,6 +2,7 @@ use std::fmt::Write as _;
 
 use proptest::prelude::*;
 
+use super::super::cfi::CfiPath;
 use super::super::tests::location;
 use super::{EpubDocument, ExtractedText, SourceMap, TextOffset, XHTML_NS};
 
@@ -10,7 +11,14 @@ fn single_chapter(body: &str) -> (String, SourceMap<EpubDocument>) {
     let xhtml = format!(r#"<body xmlns="{XHTML_NS}">{body}</body>"#);
     let document = roxmltree::Document::parse(&xhtml).unwrap();
     let mut extracted = ExtractedText::default();
-    extracted.push_body(0, document.root_element()).unwrap();
+    let empty_prefix = CfiPath {
+        package_steps: Vec::new(),
+        content_steps: Vec::new(),
+        offset: None,
+    };
+    extracted
+        .push_body(0, &empty_prefix, document.root_element())
+        .unwrap();
     extracted.finish()
 }
 
