@@ -14,6 +14,7 @@ use extract::ExtractedText;
 mod archive;
 mod cfi;
 mod extract;
+mod resolve;
 
 #[cfg(test)]
 pub(super) mod tests;
@@ -29,8 +30,15 @@ pub struct EpubLocation {
 }
 
 impl EpubLocation {
+    pub(super) fn from_path(source_utf16_offset: usize, cfi: CfiPath) -> Self {
+        Self {
+            source_utf16_offset,
+            cfi: EpubCfi::Point(cfi),
+        }
+    }
+
     /// Whether both locations belong to the same extracted spine occurrence.
-    fn same_source_piece(&self, other: &Self) -> bool {
+    pub(super) fn same_source_piece(&self, other: &Self) -> bool {
         match (&self.cfi, &other.cfi) {
             (EpubCfi::Point(left), EpubCfi::Point(right)) => {
                 left.package_steps == right.package_steps

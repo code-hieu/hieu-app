@@ -12,7 +12,7 @@ use zip::ZipArchive;
 
 use crate::LanguageTag;
 
-use super::cfi::{CfiPath, element_step};
+use super::cfi::{CfiPath, Step, element_step};
 use super::{DocumentMetadata, EpubError, XHTML_NS};
 
 #[cfg(test)]
@@ -35,6 +35,13 @@ pub(super) struct Archive<'a> {
 struct SpineItem {
     idref: Option<String>,
     package_cfi: CfiPath,
+}
+
+/// Result of matching package steps against the package's spine items.
+pub(super) enum SpineLookup {
+    Found(usize),
+    AssertionMismatch,
+    NotFound,
 }
 
 /// A manifest item with an unresolved `href` and fallback ID, either of which
@@ -124,6 +131,60 @@ impl<'a> Archive<'a> {
             },
             metadata,
         ))
+    }
+
+    /// Number of spine item references, including items without XHTML content.
+    pub(super) fn spine_len(&self) -> usize {
+        self.spine.len()
+    }
+
+    /// Finds the spine occurrence selected by package steps.
+    pub(super) fn find_spine(&self, steps: &[Step]) -> SpineLookup {
+        for (index, item) in self.spine.iter().enumerate() {
+            let actual = &item.package_cfi.package_steps;
+            if actual.len() != steps.len()
+                || !actual
+                    .iter()
+                    .zip(steps)
+                    .all(|(actual, requested)| actual.index == requested.index)
+            {
+                continue;
+            }
+            let asserted = actual.iter().zip(steps).all(|(actual, requested)| {
+                requested
+                    .id_assertion
+                    .as_ref()
+                    .is_none_or(|requested| actual.id_assertion.as_ref() == Some(requested))
+            });
+            return if asserted {
+                SpineLookup::Found(index)
+            } else {
+                SpineLookup::AssertionMismatch
+            };
+        }
+        SpineLookup::NotFound
+    }
+
+    /// Reads the XHTML resource for a spine occurrence. Returns no value when
+    /// the occurrence has no XHTML resource, even through fallbacks.
+    pub(super) fn read_spine_xhtml(
+        &mut self,
+        spine_index: usize,
+    ) -> Result<Option<(CfiPath, String, String)>, EpubError> {
+        let item = self
+            .spine
+            .get(spine_index)
+            .ok_or_else(|| structure(&self.package_path, "unknown spine occurrence"))?;
+        let idref = item
+            .idref
+            .as_deref()
+            .ok_or_else(|| structure(&self.package_path, "spine item without idref"))?;
+        let Some(href) = xhtml_resource(&self.manifest, idref, &self.package_path)? else {
+            return Ok(None);
+        };
+        let path = resolve_path(&self.package_path, href)?;
+        let xhtml = self.entries.read_xml(&path)?;
+        Ok(Some((item.package_cfi.clone(), path, xhtml)))
     }
 
     /// Visits XHTML bodies one at a time, using the original zero-based spine
@@ -243,7 +304,7 @@ fn package_path(entries: &mut Entries<'_>) -> Result<String, EpubError> {
 
 /// Parses XML with a 500,000-node limit. Accepts legacy DOCTYPE declarations
 /// without internal subsets and never loads external entities.
-fn parse_xml<'a>(path: &str, text: &'a str) -> Result<XmlDocument<'a>, EpubError> {
+pub(super) fn parse_xml<'a>(path: &str, text: &'a str) -> Result<XmlDocument<'a>, EpubError> {
     let options = |allow_dtd| ParsingOptions {
         allow_dtd,
         nodes_limit: 500_000,
@@ -278,14 +339,14 @@ fn structure(path: &str, problem: impl Into<String>) -> EpubError {
 }
 
 /// Matches an element by local name in the expected namespace or no namespace.
-fn has_tag(node: Node<'_, '_>, name: &str, namespace: &str) -> bool {
+pub(super) fn has_tag(node: Node<'_, '_>, name: &str, namespace: &str) -> bool {
     node.has_tag_name((namespace, name))
         || (node.is_element() && node.tag_name().namespace().is_none() && node.has_tag_name(name))
 }
 
 /// Finds the first direct child matching the same rules as [`has_tag`], along
 /// with its zero-based index among the parent's element children.
-fn child_with_index<'a, 'input>(
+pub(super) fn child_with_index<'a, 'input>(
     node: Node<'a, 'input>,
     name: &str,
     namespace: &str,
