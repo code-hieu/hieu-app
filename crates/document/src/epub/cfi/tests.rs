@@ -1,5 +1,7 @@
 use std::str::FromStr;
 
+use proptest::prelude::*;
+
 use super::{
     CfiParseError, CfiPath, CfiRange, EpubCfi, IdAssertion, LocalPath, Offset, Step, TextAssertion,
 };
@@ -324,5 +326,267 @@ fn reports_unsupported_cfi_features() {
             ),
             "expected unsupported {feature:?} for {input:?}"
         );
+    }
+}
+
+fn assertion_char() -> impl Strategy<Value = char> {
+    prop_oneof![
+        4 => proptest::sample::select(vec!['a', 'Z', '0', ' ', '-', '.']),
+        2 => proptest::sample::select(vec!['^', '[', ']', '(', ')', ',', ';', '=']),
+        2 => proptest::sample::select(vec!['é', '字', '😀', '\u{0301}', '\t', '\n']),
+        1 => any::<char>(),
+    ]
+}
+
+fn assertion_text() -> impl Strategy<Value = String> {
+    proptest::collection::vec(assertion_char(), 1..=8)
+        .prop_map(|characters| characters.into_iter().collect())
+}
+
+fn optional_id_assertion() -> impl Strategy<Value = Option<IdAssertion>> {
+    proptest::option::of(assertion_text().prop_map(|id| IdAssertion { id }))
+}
+
+fn test_step_strategy() -> impl Strategy<Value = Step> {
+    (any::<u32>(), optional_id_assertion()).prop_map(|(index, id_assertion)| Step {
+        index,
+        id_assertion,
+    })
+}
+
+fn odd_step_strategy() -> impl Strategy<Value = Step> {
+    (0u32..=500).prop_map(|index| Step {
+        index: 2 * index + 1,
+        id_assertion: None,
+    })
+}
+
+fn text_assertion_option() -> impl Strategy<Value = Option<TextAssertion>> {
+    prop_oneof![
+        Just(None),
+        (
+            proptest::option::of(assertion_text()),
+            proptest::option::of(assertion_text()),
+        )
+            .prop_filter(
+                "text assertion must have a nonempty side",
+                |(before, after)| before.is_some() || after.is_some(),
+            )
+            .prop_map(|(before, after)| Some(TextAssertion { before, after })),
+    ]
+}
+
+fn character_offset() -> impl Strategy<Value = Offset> {
+    (any::<u32>(), text_assertion_option()).prop_map(|(utf16_offset, text_assertion)| {
+        Offset::Character {
+            utf16_offset,
+            text_assertion,
+        }
+    })
+}
+
+fn content_path() -> impl Strategy<Value = (Vec<Step>, Option<Offset>)> {
+    prop_oneof![
+        proptest::collection::vec(test_step_strategy(), 0..=4).prop_map(|steps| (steps, None)),
+        (
+            proptest::collection::vec(test_step_strategy(), 0..=3),
+            odd_step_strategy(),
+            character_offset(),
+        )
+            .prop_map(|(mut steps, last, offset)| {
+                steps.push(last);
+                (steps, Some(offset))
+            }),
+    ]
+}
+
+fn point_cfi() -> impl Strategy<Value = EpubCfi> {
+    (
+        proptest::collection::vec(test_step_strategy(), 1..=3),
+        content_path(),
+    )
+        .prop_map(|(package_steps, (content_steps, offset))| {
+            EpubCfi::Point(CfiPath {
+                package_steps,
+                content_steps,
+                offset,
+            })
+        })
+}
+
+fn local_path_with_steps() -> impl Strategy<Value = LocalPath> {
+    prop_oneof![
+        proptest::collection::vec(test_step_strategy(), 1..=3).prop_map(|steps| LocalPath {
+            steps,
+            offset: None,
+        }),
+        (
+            proptest::collection::vec(test_step_strategy(), 0..=2),
+            odd_step_strategy(),
+            character_offset(),
+        )
+            .prop_map(|(mut steps, last, offset)| {
+                steps.push(last);
+                LocalPath {
+                    steps,
+                    offset: Some(offset),
+                }
+            }),
+    ]
+}
+
+fn range_cfi() -> impl Strategy<Value = EpubCfi> {
+    (
+        proptest::collection::vec(test_step_strategy(), 1..=3),
+        proptest::collection::vec(test_step_strategy(), 1..=3),
+        proptest::option::of(local_path_with_steps()),
+        local_path_with_steps(),
+    )
+        .prop_map(|(package_steps, content_steps, start, end)| {
+            EpubCfi::Range(CfiRange {
+                parent: CfiPath {
+                    package_steps,
+                    content_steps,
+                    offset: None,
+                },
+                start: start.unwrap_or(LocalPath {
+                    steps: Vec::new(),
+                    offset: None,
+                }),
+                end,
+            })
+        })
+}
+
+fn generated_cfi() -> impl Strategy<Value = EpubCfi> {
+    prop_oneof![point_cfi(), range_cfi()]
+}
+
+fn nonempty_text() -> impl Strategy<Value = String> {
+    proptest::collection::vec(any::<char>(), 1..=4)
+        .prop_map(|characters| characters.into_iter().collect())
+}
+
+fn is_invalid_parse(result: Result<EpubCfi, CfiParseError>) -> bool {
+    matches!(result, Err(CfiParseError::Invalid { .. }))
+}
+
+fn unsupported_feature(result: Result<EpubCfi, CfiParseError>) -> Option<&'static str> {
+    match result {
+        Err(CfiParseError::Unsupported { feature, .. }) => Some(feature),
+        _ => None,
+    }
+}
+
+proptest! {
+    #[test]
+    fn generated_cfi_round_trips(cfi in generated_cfi()) {
+        let text = cfi.to_string();
+        prop_assert_eq!(EpubCfi::parse(&text), Ok(cfi.clone()));
+        prop_assert_eq!(EpubCfi::parse(&text).unwrap().to_string(), text);
+    }
+
+    #[test]
+    fn assertion_escaping_round_trips(
+        id in assertion_text(),
+        before in proptest::option::of(assertion_text()),
+        after in proptest::option::of(assertion_text()),
+    ) {
+        prop_assume!(before.is_some() || after.is_some());
+        let cfi = EpubCfi::Point(CfiPath {
+            package_steps: vec![Step {
+                index: 6,
+                id_assertion: Some(IdAssertion { id }),
+            }],
+            content_steps: vec![Step {
+                index: 1,
+                id_assertion: None,
+            }],
+            offset: Some(Offset::Character {
+                utf16_offset: 0,
+                text_assertion: Some(TextAssertion { before, after }),
+            }),
+        });
+        let text = cfi.to_string();
+        prop_assert_eq!(EpubCfi::parse(&text), Ok(cfi));
+        prop_assert_eq!(EpubCfi::parse(&text).unwrap().to_string(), text);
+    }
+
+    #[test]
+    fn arbitrary_input_parsing_is_safe_and_canonical(
+        body in any::<String>(),
+        wrapped in any::<bool>(),
+    ) {
+        let input = if wrapped {
+            format!("epubcfi({body}")
+        } else {
+            body
+        };
+        match EpubCfi::parse(&input) {
+            Ok(cfi) => {
+                let text = cfi.to_string();
+                prop_assert!(text.starts_with("epubcfi("));
+                prop_assert!(text.ends_with(')'));
+                let parsed = EpubCfi::parse(&text).unwrap();
+                let reparsed_text = parsed.to_string();
+                prop_assert_eq!(parsed, cfi);
+                prop_assert_eq!(reparsed_text, text);
+            }
+            Err(error) => {
+                let position = match error {
+                    CfiParseError::Invalid { position, .. }
+                    | CfiParseError::Unsupported { position, .. } => position,
+                };
+                prop_assert!(position <= input.len());
+            }
+        }
+    }
+
+    #[test]
+    fn strict_boundaries_reject_extra_text(
+        cfi in generated_cfi(),
+        suffix in nonempty_text(),
+    ) {
+        let text = cfi.to_string();
+        let trailing = format!("{}{}", text, suffix);
+        let prefixed = format!("x{}", text);
+        prop_assert!(is_invalid_parse(EpubCfi::parse(&trailing)));
+        prop_assert!(is_invalid_parse(EpubCfi::parse(&prefixed)));
+    }
+
+    #[test]
+    fn unsupported_rendered_forms_are_rejected(
+        number in any::<u32>(),
+        even_step in (1u32..=100).prop_map(|index| 2 * index),
+        odd_step in (0u32..=100).prop_map(|index| 2 * index + 1),
+        bias in proptest::sample::select(vec!['a', 'b']),
+    ) {
+        for (input, feature) in [
+            (format!("epubcfi(/6/4!/4/2/1~{number})"), "temporal CFI offset"),
+            (format!("epubcfi(/6/4!/4/2@{number}:50)"), "spatial CFI offset"),
+            (
+                format!("epubcfi(/6/4!/4/{even_step}:{number})"),
+                "character offset on element step",
+            ),
+            (
+                "epubcfi(/6/4!/4/2!/2:1)".to_owned(),
+                "nested CFI indirection",
+            ),
+            (
+                "epubcfi(/6/4!/4/2,/1!/2:0,/3:0)".to_owned(),
+                "indirection inside range endpoint",
+            ),
+            (
+                format!("epubcfi(/6/4!/4/2,/1:0[;s={bias}],/{odd_step}:0)"),
+                "side bias in range",
+            ),
+        ] {
+            prop_assert_eq!(
+                unsupported_feature(EpubCfi::parse(&input)),
+                Some(feature),
+                "expected unsupported feature for {:?}",
+                input
+            );
+        }
     }
 }
