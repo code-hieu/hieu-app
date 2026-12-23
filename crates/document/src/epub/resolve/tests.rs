@@ -727,3 +727,32 @@ fn cfi_anchor_cache_preloads_and_resolves_lazily() {
         CfiResolveError::IdAssertionMismatch
     ));
 }
+
+#[test]
+fn cfi_anchor_cache_preloads_and_caches_ranges() {
+    let document = single_body(r#"<p id="p">alpha</p>"#);
+    let valid = EpubCfi::parse("epubcfi(/6/2!/2/2[p]/1,:1,:4)").unwrap();
+    let reversed = EpubCfi::parse("epubcfi(/6/2!/2/2[p]/1,:4,:1)").unwrap();
+    let empty = EpubCfi::parse("epubcfi(/6/2!/2/2[p]/1,:2,:2)").unwrap();
+    let expected = document.resolve_cfi(&valid).unwrap();
+    let mut cache = document.cfi_cache().unwrap();
+
+    cache
+        .preload([
+            valid.clone(),
+            reversed.clone(),
+            empty.clone(),
+            valid.clone(),
+        ])
+        .unwrap();
+
+    assert_eq!(cache.get(&valid).unwrap(), &expected);
+    assert!(matches!(
+        cache.get(&reversed).unwrap_err().as_ref(),
+        CfiResolveError::InvalidRange
+    ));
+    assert!(matches!(
+        cache.get(&empty).unwrap_err().as_ref(),
+        CfiResolveError::InvalidRange
+    ));
+}
