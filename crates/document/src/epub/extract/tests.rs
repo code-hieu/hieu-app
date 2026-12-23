@@ -3,7 +3,6 @@ use std::fmt::Write as _;
 use proptest::prelude::*;
 
 use super::super::cfi::{CfiPath, EpubCfi, Offset, Step};
-use super::super::tests::location;
 use super::{EpubDocument, EpubLocation, ExtractedText, SourceMap, TextOffset, XHTML_NS};
 
 /// Wraps an XHTML fragment in a body and extracts it at spine index zero.
@@ -258,25 +257,42 @@ proptest! {
 
         let left_end = TextOffset(left.len() as u64);
         let right_start = TextOffset(left_end.0 + 2);
-        let left_node_end = location(0, 0, left.encode_utf16().count());
-        let right_node_start = location(0, hidden.len() + 1, 0);
+        let left_utf16 = left.encode_utf16().count();
+        let hidden_utf16: usize = hidden
+            .iter()
+            .map(|fragment| fragment.encode_utf16().count())
+            .sum();
+        let left_node_end = location_with_steps(&[2, 1], left_utf16 as u32, left_utf16);
+        let right_node_start = location_with_steps(
+            &[6, 1],
+            0,
+            left_utf16 + hidden_utf16,
+        );
         let (before, after) = map.get_source_locations(TextOffset(left_end.0 + 1));
-        prop_assert!(before == Some(left_node_end));
+        prop_assert!(before.as_ref() == Some(&left_node_end));
         prop_assert!(after.as_ref() == Some(&right_node_start));
         prop_assert_eq!(
             map.get_text_offsets(right_node_start),
             (Some(right_start), Some(right_start)),
         );
 
+        let mut hidden_offset = left_utf16;
         for (index, fragment) in hidden.iter().enumerate() {
-            let node = index + 1;
-            for offset in 0..=fragment.encode_utf16().count() {
+            let span_step = 4 * index as u32 + 2;
+            let fragment_utf16 = fragment.encode_utf16().count();
+            for offset in 0..=fragment_utf16 {
+                let hidden_location = location_with_steps(
+                    &[4, span_step, 1],
+                    offset as u32,
+                    hidden_offset + offset,
+                );
                 prop_assert_eq!(
-                    map.get_text_offsets(location(0, node, offset)),
+                    map.get_text_offsets(hidden_location),
                     (Some(left_end), Some(right_start)),
-                    "hidden node {}, UTF-16 offset {}", node, offset,
+                    "hidden node {}, UTF-16 offset {}", index, offset,
                 );
             }
+            hidden_offset += fragment_utf16;
         }
     }
 
