@@ -4,6 +4,8 @@ use std::{range::Range, str::FromStr};
 
 use source_map::SourceMap;
 
+pub mod anchor;
+
 mod epub;
 mod segmentation;
 mod selection;
