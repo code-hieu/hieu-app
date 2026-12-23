@@ -28,6 +28,8 @@ struct Pending {
     breaks: usize,
     /// Source of a single literal space that can be emitted unchanged.
     space_source: Option<EpubLocation>,
+    /// CFI location of the same literal space.
+    space_cfi: Option<CfiPath>,
 }
 
 /// Accumulates plaintext and its source map across spine items.
@@ -156,7 +158,7 @@ impl ExtractedText {
                 if let Some(text) = node.text() {
                     let mut text_steps = content_steps.clone();
                     text_steps.push(chunk_step);
-                    let text_cfi = CfiPath {
+                    let mut text_cfi = CfiPath {
                         package_steps: package_steps.clone(),
                         content_steps: text_steps,
                         offset: Some(Offset::Character {
@@ -165,7 +167,7 @@ impl ExtractedText {
                             text_assertion: None,
                         }),
                     };
-                    self.read_text(text, source, &text_cfi, context.preformatted)?;
+                    self.read_text(text, source, &mut text_cfi, context.preformatted)?;
                 }
             } else if node.is_element() {
                 let tag = node.tag_name();
@@ -264,7 +266,7 @@ impl ExtractedText {
         &mut self,
         text: &str,
         mut source: EpubLocation,
-        _cfi: &CfiPath,
+        cfi: &mut CfiPath,
         preformatted: bool,
     ) -> Result<(), EpubError> {
         if text.is_empty() {
@@ -272,7 +274,7 @@ impl ExtractedText {
         }
         if preformatted {
             self.flush()?;
-            return self.emit(text, source);
+            return self.emit(text, source, cfi);
         }
 
         let mut whitespace = text.match_indices(is_collapsible_space).peekable();
@@ -291,18 +293,23 @@ impl ExtractedText {
             if run_start < start {
                 let run = &text[run_start..start];
                 self.flush()?;
-                self.emit(run, source.clone())?;
-                source.utf16_offset += run.encode_utf16().count();
+                self.emit(run, source.clone(), cfi)?;
+                let utf16_len = run.encode_utf16().count();
+                source.utf16_offset += utf16_len;
+                advance_cfi_offset(cfi, utf16_len);
             }
             let untouched_space = single_space && self.pending.separator == Separator::None;
             self.request(Separator::Space);
             self.pending.space_source = untouched_space.then(|| source.clone());
-            source.utf16_offset += end - start;
+            self.pending.space_cfi = untouched_space.then(|| cfi.clone());
+            let utf16_len = end - start;
+            source.utf16_offset += utf16_len;
+            advance_cfi_offset(cfi, utf16_len);
             run_start = end;
         }
         if run_start < text.len() {
             self.flush()?;
-            self.emit(&text[run_start..], source)?;
+            self.emit(&text[run_start..], source, cfi)?;
         }
         Ok(())
     }
@@ -313,6 +320,7 @@ impl ExtractedText {
         if separator > self.pending.separator {
             self.pending.separator = separator;
             self.pending.space_source = None;
+            self.pending.space_cfi = None;
         }
     }
 
@@ -335,8 +343,8 @@ impl ExtractedText {
         } else {
             match pending.separator {
                 Separator::Space => {
-                    if let Some(source) = pending.space_source {
-                        return self.emit(" ", source);
+                    if let (Some(source), Some(cfi)) = (pending.space_source, pending.space_cfi) {
+                        return self.emit(" ", source, &cfi);
                     }
                     self.text.push(' ');
                 }
@@ -349,12 +357,23 @@ impl ExtractedText {
 
     /// Maps a nonempty, unchanged run at the current plaintext byte offset
     /// before appending it.
-    fn emit(&mut self, text: &str, source: EpubLocation) -> Result<(), EpubError> {
+    fn emit(&mut self, text: &str, source: EpubLocation, _cfi: &CfiPath) -> Result<(), EpubError> {
         self.source_map
             .map_run(TextOffset(self.text.len() as u64), source, text)
             .map_err(EpubError::MapRun)?;
         self.text.push_str(text);
         Ok(())
+    }
+}
+
+/// Advances a text-node CFI's character offset by `utf16_len` units.
+fn advance_cfi_offset(cfi: &mut CfiPath, utf16_len: usize) {
+    if let Some(Offset::Character { utf16_offset, .. }) = &mut cfi.offset {
+        let advance =
+            u32::try_from(utf16_len).expect("EPUB entry size keeps UTF-16 offsets within u32");
+        *utf16_offset = utf16_offset
+            .checked_add(advance)
+            .expect("EPUB entry size keeps UTF-16 offsets within u32");
     }
 }
 
