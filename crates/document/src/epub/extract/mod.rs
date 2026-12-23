@@ -74,11 +74,11 @@ impl ExtractedText {
     pub(super) fn push_body(
         &mut self,
         spine_index: usize,
-        package_prefix: &CfiPath,
+        base_cfi: &CfiPath,
         body: Node<'_, '_>,
     ) -> Result<(), EpubError> {
         self.request(Separator::Paragraph);
-        self.read_body(body, spine_index, package_prefix)
+        self.read_body(body, spine_index, base_cfi)
     }
 
     /// Returns the plaintext and source map, discarding pending separators.
@@ -92,7 +92,7 @@ impl ExtractedText {
         &mut self,
         body: Node<'_, '_>,
         spine_index: usize,
-        _package_prefix: &CfiPath,
+        _base_cfi: &CfiPath,
     ) -> Result<(), EpubError> {
         let mut next_text_node = 0;
         let mut stack = vec![Visit::Enter(body, TextContext::default())];

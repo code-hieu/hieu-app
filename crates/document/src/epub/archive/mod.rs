@@ -155,7 +155,18 @@ impl<'a> Archive<'a> {
             }
             let body = child(root, "body", XHTML_NS)
                 .ok_or_else(|| structure(&path, "missing XHTML body"))?;
-            visit(spine_index, &item.package_cfi, body)?;
+            let body_step = root
+                .children()
+                .filter(Node::is_element)
+                .enumerate()
+                .find_map(|(index, node)| (node == body).then(|| cfi_step(index, node)))
+                .ok_or_else(|| structure(&path, "missing XHTML body"))?;
+            let base_cfi = CfiPath {
+                package_steps: item.package_cfi.package_steps.clone(),
+                content_steps: vec![body_step],
+                offset: None,
+            };
+            visit(spine_index, &base_cfi, body)?;
         }
         Ok(())
     }

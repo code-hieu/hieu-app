@@ -107,7 +107,7 @@ fn reads_metadata_and_visits_only_xhtml_in_spine_order() {
 }
 
 #[test]
-fn builds_package_cfi_prefixes_for_spine_items() {
+fn builds_cfi_prefixes_for_package_and_xhtml_root_paths() {
     let bytes = book(
         r#"<item id="first" href="first.xhtml" media-type="application/xhtml+xml"/>
            <item id="second" href="second.xhtml" media-type="application/xhtml+xml"/>"#,
@@ -115,7 +115,7 @@ fn builds_package_cfi_prefixes_for_spine_items() {
         &[
             (
                 "OPS/package/first.xhtml",
-                b"<html><body>First</body></html>",
+                b"<html><head><title>First</title></head><body id=\"body01\">First</body></html>",
             ),
             (
                 "OPS/package/second.xhtml",
@@ -130,7 +130,7 @@ fn builds_package_cfi_prefixes_for_spine_items() {
             prefixes.push((
                 index,
                 prefix.package_steps.clone(),
-                prefix.content_steps.is_empty(),
+                prefix.content_steps.clone(),
                 prefix.offset.is_none(),
             ));
             Ok(())
@@ -154,7 +154,12 @@ fn builds_package_cfi_prefixes_for_spine_items() {
                     }),
                 },
             ],
-            true,
+            vec![Step {
+                index: 4,
+                id_assertion: Some(IdAssertion {
+                    id: "body01".to_owned(),
+                }),
+            }],
             true,
         )
     );
@@ -172,7 +177,10 @@ fn builds_package_cfi_prefixes_for_spine_items() {
                     id_assertion: None,
                 },
             ],
-            true,
+            vec![Step {
+                index: 2,
+                id_assertion: None,
+            }],
             true,
         )
     );
