@@ -1,9 +1,11 @@
+use std::cmp::Ordering;
+
 use proptest::prelude::*;
 
 use crate::{LanguageTag, txt::TxtDocument};
 
 use super::archive::tests::{book, book_with_metadata, spine_order_book};
-use super::cfi::{CfiPath, EpubCfi, Offset, Step};
+use super::cfi::{CfiPath, EpubCfi, IdAssertion, Offset, Step};
 use super::{Document, EpubDocument, EpubLocation, TextOffset, XHTML_NS};
 
 /// Builds a synthetic source location for tests that do not depend on the
@@ -171,6 +173,166 @@ proptest! {
             prop_assert!(start < end, "source endpoints out of order for {:?}", span);
             prop_assert_eq!(map.get_text_offsets(start), (Some(span.start), Some(span.start)));
             prop_assert_eq!(map.get_text_offsets(end), (Some(span.end), Some(span.end)));
+        }
+    }
+}
+
+fn test_step(index: u32) -> Step {
+    Step {
+        index,
+        id_assertion: None,
+    }
+}
+
+fn test_step_with_id(index: u32, id: &str) -> Step {
+    Step {
+        index,
+        id_assertion: Some(IdAssertion { id: id.to_owned() }),
+    }
+}
+
+fn cfi_location(
+    package_steps: Vec<Step>,
+    content_steps: Vec<Step>,
+    utf16_offset: Option<u32>,
+    document_utf16_offset: usize,
+) -> EpubLocation {
+    EpubLocation {
+        document_utf16_offset,
+        cfi: EpubCfi::Point(CfiPath {
+            package_steps,
+            content_steps,
+            offset: utf16_offset.map(|utf16_offset| Offset::Character {
+                utf16_offset,
+                text_assertion: None,
+            }),
+        }),
+    }
+}
+
+#[test]
+fn location_ordering_uses_whole_document_offset_primarily() {
+    let earlier = cfi_location(vec![test_step(6)], vec![test_step(4)], Some(99), 10);
+    let later = cfi_location(vec![test_step(2)], vec![test_step(2)], Some(0), 11);
+
+    assert!(earlier < later);
+    assert!(later > earlier);
+}
+
+#[test]
+fn location_ordering_breaks_offset_ties_by_cfi_path() {
+    let package = vec![test_step(6), test_step(2)];
+
+    let text_before_inline = cfi_location(
+        package.clone(),
+        vec![test_step(2), test_step(1)],
+        Some(5),
+        42,
+    );
+    let text_inside_inline = cfi_location(
+        package.clone(),
+        vec![test_step(2), test_step(2), test_step(1)],
+        Some(0),
+        42,
+    );
+    let text_after_inline = cfi_location(
+        package.clone(),
+        vec![test_step(2), test_step(3)],
+        Some(0),
+        42,
+    );
+    let text_inside_end = cfi_location(
+        package.clone(),
+        vec![test_step(2), test_step(2), test_step(1)],
+        Some(1),
+        42,
+    );
+
+    assert!(text_before_inline < text_inside_inline);
+    assert!(text_inside_end < text_after_inline);
+    assert!(text_before_inline < text_after_inline);
+}
+
+#[test]
+fn location_ordering_compares_package_before_content_steps() {
+    let first_spine_later_content = cfi_location(
+        vec![test_step(6), test_step(2)],
+        vec![test_step(4)],
+        Some(0),
+        7,
+    );
+    let second_spine_earlier_content = cfi_location(
+        vec![test_step(6), test_step(4)],
+        vec![test_step(2)],
+        Some(0),
+        7,
+    );
+
+    assert!(first_spine_later_content < second_spine_earlier_content);
+}
+
+#[test]
+fn location_ordering_handles_prefixes_and_character_offsets() {
+    let prefix = cfi_location(vec![test_step(6)], vec![test_step(2)], None, 3);
+    let descendant = cfi_location(
+        vec![test_step(6)],
+        vec![test_step(2), test_step(1)],
+        None,
+        3,
+    );
+    let earlier_offset = cfi_location(
+        vec![test_step(6)],
+        vec![test_step(2), test_step(1)],
+        Some(2),
+        3,
+    );
+    let later_offset = cfi_location(
+        vec![test_step(6)],
+        vec![test_step(2), test_step(1)],
+        Some(3),
+        3,
+    );
+
+    assert!(prefix < descendant);
+    assert!(earlier_offset < later_offset);
+}
+
+#[test]
+fn location_ordering_step_indices_dominate_assertions() {
+    let lower_step_with_higher_assertion =
+        cfi_location(vec![], vec![test_step_with_id(1, "z")], Some(0), 5);
+    let higher_step_with_lower_assertion =
+        cfi_location(vec![], vec![test_step_with_id(2, "a")], Some(0), 5);
+
+    assert!(lower_step_with_higher_assertion < higher_step_with_lower_assertion);
+}
+
+#[test]
+fn location_ordering_is_consistent_with_equality_and_partial_ord() {
+    let locations = [
+        cfi_location(vec![test_step(6)], vec![test_step(2)], Some(3), 5),
+        cfi_location(vec![test_step(6)], vec![test_step(1)], Some(3), 5),
+        cfi_location(vec![test_step(6)], vec![test_step(2)], Some(3), 4),
+        cfi_location(vec![test_step(6)], vec![test_step(2)], Some(2), 5),
+    ];
+
+    for left in &locations {
+        assert_eq!(left.cmp(left), Ordering::Equal);
+        assert_eq!(left.partial_cmp(left), Some(Ordering::Equal));
+        assert_eq!(left == left, left.cmp(left) == Ordering::Equal);
+        for right in &locations {
+            assert_eq!(left.cmp(right), right.cmp(left).reverse());
+            assert_eq!(left.partial_cmp(right), Some(left.cmp(right)));
+            assert_eq!(left == right, left.cmp(right) == Ordering::Equal);
+        }
+    }
+    for a in &locations {
+        for b in &locations {
+            for c in &locations {
+                if a <= b && b <= c {
+                    assert!(a <= c);
+                }
+            }
         }
     }
 }
