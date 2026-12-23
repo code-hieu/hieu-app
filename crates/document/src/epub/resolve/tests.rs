@@ -756,3 +756,35 @@ fn cfi_anchor_cache_preloads_and_caches_ranges() {
         CfiResolveError::InvalidRange
     ));
 }
+
+#[test]
+fn cfi_anchor_cache_distinguishes_repeated_spine_occurrences() {
+    let bytes = book(
+        r#"<item id="text" href="text.xhtml" media-type="application/xhtml+xml"/>"#,
+        r#"<itemref idref="text"/><itemref idref="text"/>"#,
+        &[(
+            "OPS/package/text.xhtml",
+            b"<html><body><p>same</p></body></html>",
+        )],
+    );
+    let document = EpubDocument::new(bytes);
+    let first = EpubCfi::parse("epubcfi(/6/2!/2/2/1:0)").unwrap();
+    let second = EpubCfi::parse("epubcfi(/6/4!/2/2/1:0)").unwrap();
+    let expected_first = document.resolve_cfi(&first).unwrap();
+    let expected_second = document.resolve_cfi(&second).unwrap();
+    let mut cache = document.cfi_cache().unwrap();
+
+    cache.preload([first.clone(), second.clone()]).unwrap();
+
+    assert_eq!(cache.get(&first).unwrap(), &expected_first);
+    assert_eq!(cache.get(&second).unwrap(), &expected_second);
+    assert_eq!(cache.get(&first).unwrap(), &expected_first);
+    assert_ne!(expected_first, expected_second);
+    let (ResolvedEpubCfi::Point(first), ResolvedEpubCfi::Point(second)) =
+        (&expected_first, &expected_second)
+    else {
+        panic!("expected points");
+    };
+    assert_eq!(first.cfi.to_string(), "epubcfi(/6/2!/2/2/1:0)");
+    assert_eq!(second.cfi.to_string(), "epubcfi(/6/4!/2/2/1:0)");
+}
