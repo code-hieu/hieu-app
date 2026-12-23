@@ -616,3 +616,55 @@ proptest! {
         ));
     }
 }
+
+proptest! {
+    #[test]
+    fn resolver_reuse_is_independent_of_query_order(
+        first in doc_text(),
+        nodes in proptest::collection::vec(doc_node(), 0..=5),
+        indices in proptest::collection::vec(any::<usize>(), 0..=24),
+    ) {
+        let mut body = first;
+        render_nodes(&nodes, &mut body);
+        let document = document_from_body(&body);
+        let extracted = document.extract().unwrap();
+        let piece = extracted.piece(PieceId::new(0)).unwrap();
+        let map = piece.source_map();
+        let text = piece.text();
+        let mut anchors: Vec<(EpubCfi, ResolvedEpubCfi)> = Vec::new();
+        for byte in text
+            .char_indices()
+            .map(|(offset, _)| offset)
+            .chain([text.len()])
+        {
+            let (before, after) = map.get_source_locations(TextOffset(byte as u64));
+            for location in [before, after].into_iter().flatten() {
+                let result = ResolvedEpubCfi::Point(Box::new(location.clone()));
+                if anchors.iter().any(|(_, existing)| existing == &result) {
+                    continue;
+                }
+                let cfi = EpubCfi::parse(&location.cfi.to_string()).unwrap();
+                anchors.push((cfi, result));
+            }
+        }
+        if anchors.is_empty() {
+            return Ok(());
+        }
+
+        let mut resolver = document.resolver().unwrap();
+        for round in 0..2 {
+            for &index in &indices {
+                let (cfi, expected) = &anchors[index % anchors.len()];
+                prop_assert_eq!(resolver.resolve(cfi).unwrap(), expected.clone());
+            }
+            if round == 0 {
+                for (cfi, expected) in anchors.iter().rev() {
+                    prop_assert_eq!(resolver.resolve(cfi).unwrap(), expected.clone());
+                }
+            }
+        }
+
+        let fresh = document.resolve_cfi(&anchors[0].0).unwrap();
+        prop_assert_eq!(fresh, anchors[0].1.clone());
+    }
+}
