@@ -336,3 +336,68 @@ fn location_ordering_is_consistent_with_equality_and_partial_ord() {
         }
     }
 }
+
+fn generated_step() -> impl Strategy<Value = Step> {
+    (
+        0u32..=16,
+        proptest::option::of(proptest::sample::select(vec!["a", "z", "id-1", "chapter"])),
+    )
+        .prop_map(|(index, id)| Step {
+            index,
+            id_assertion: id.map(|id| IdAssertion { id: id.to_owned() }),
+        })
+}
+
+fn generated_steps() -> impl Strategy<Value = Vec<Step>> {
+    proptest::collection::vec(generated_step(), 0..=4)
+}
+
+fn generated_location() -> impl Strategy<Value = EpubLocation> {
+    (
+        generated_steps(),
+        generated_steps(),
+        proptest::option::of(0u32..=32),
+        0usize..=64,
+    )
+        .prop_map(|(package, content, offset, document_offset)| {
+            cfi_location(package, content, offset, document_offset)
+        })
+}
+
+proptest! {
+    #[test]
+    fn location_ordering_satisfies_order_laws(
+        locations in proptest::collection::vec(generated_location(), 0..=10),
+    ) {
+        for a in &locations {
+            prop_assert_eq!(a.cmp(a), Ordering::Equal);
+            prop_assert_eq!(a.partial_cmp(a), Some(Ordering::Equal));
+        }
+        for a in &locations {
+            for b in &locations {
+                let ordering = a.cmp(b);
+                prop_assert_eq!(ordering, b.cmp(a).reverse());
+                prop_assert_eq!(a.partial_cmp(b), Some(ordering));
+                prop_assert_eq!(a == b, ordering == Ordering::Equal);
+            }
+        }
+        for a in &locations {
+            for b in &locations {
+                if a <= b {
+                    for c in &locations {
+                        if b <= c {
+                            prop_assert!(a <= c);
+                        }
+                    }
+                }
+            }
+        }
+
+        let mut sorted = locations.clone();
+        sorted.sort();
+        let mut reversed = locations;
+        reversed.reverse();
+        reversed.sort();
+        prop_assert_eq!(sorted, reversed);
+    }
+}
