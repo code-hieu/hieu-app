@@ -1,3 +1,5 @@
+use std::fmt;
+
 #[cfg(test)]
 mod tests;
 
@@ -60,4 +62,110 @@ pub enum Offset {
 pub struct Step {
     pub index: u32,
     pub id_assertion: Option<IdAssertion>,
+}
+
+impl fmt::Display for EpubCfi {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str("epubcfi(")?;
+        match self {
+            Self::Point(path) => write_path(formatter, path)?,
+            Self::Range(range) => {
+                write_path(formatter, &range.parent)?;
+                formatter.write_str(",")?;
+                write_local_path(formatter, &range.start)?;
+                formatter.write_str(",")?;
+                write_local_path(formatter, &range.end)?;
+            }
+        }
+        formatter.write_str(")")
+    }
+}
+
+fn write_path(formatter: &mut fmt::Formatter<'_>, path: &CfiPath) -> fmt::Result {
+    for step in &path.package_steps {
+        write_step(formatter, step)?;
+    }
+    if !path.content_steps.is_empty() || path.offset.is_some() {
+        formatter.write_str("!")?;
+        for step in &path.content_steps {
+            write_step(formatter, step)?;
+        }
+        if let Some(offset) = &path.offset {
+            write_offset(formatter, offset)?;
+        }
+    }
+    Ok(())
+}
+
+fn write_local_path(formatter: &mut fmt::Formatter<'_>, path: &LocalPath) -> fmt::Result {
+    for step in &path.steps {
+        write_step(formatter, step)?;
+    }
+    if let Some(offset) = &path.offset {
+        write_offset(formatter, offset)?;
+    }
+    Ok(())
+}
+
+fn write_step(formatter: &mut fmt::Formatter<'_>, step: &Step) -> fmt::Result {
+    write!(formatter, "/{}", step.index)?;
+    if let Some(assertion) = &step.id_assertion {
+        formatter.write_str("[")?;
+        write_escaped_assertion(formatter, &assertion.id)?;
+        formatter.write_str("]")?;
+    }
+    Ok(())
+}
+
+fn write_offset(formatter: &mut fmt::Formatter<'_>, offset: &Offset) -> fmt::Result {
+    match offset {
+        Offset::Character {
+            utf16_offset,
+            text_assertion,
+        } => {
+            write!(formatter, ":{utf16_offset}")?;
+            if let Some(assertion) = text_assertion {
+                write_text_assertion(formatter, assertion)?;
+            }
+            Ok(())
+        }
+    }
+}
+
+fn write_text_assertion(
+    formatter: &mut fmt::Formatter<'_>,
+    assertion: &TextAssertion,
+) -> fmt::Result {
+    let before = assertion.before.as_deref().filter(|text| !text.is_empty());
+    let after = assertion.after.as_deref().filter(|text| !text.is_empty());
+    match (before, after) {
+        (None, None) => Ok(()),
+        (Some(before), None) => {
+            formatter.write_str("[")?;
+            write_escaped_assertion(formatter, before)?;
+            formatter.write_str("]")
+        }
+        (None, Some(after)) => {
+            formatter.write_str("[,")?;
+            write_escaped_assertion(formatter, after)?;
+            formatter.write_str("]")
+        }
+        (Some(before), Some(after)) => {
+            formatter.write_str("[")?;
+            write_escaped_assertion(formatter, before)?;
+            formatter.write_str(",")?;
+            write_escaped_assertion(formatter, after)?;
+            formatter.write_str("]")
+        }
+    }
+}
+
+fn write_escaped_assertion(formatter: &mut fmt::Formatter<'_>, value: &str) -> fmt::Result {
+    for character in value.chars() {
+        if matches!(character, '^' | '[' | ']' | '(' | ')' | ',' | ';' | '=') {
+            formatter.write_str("^")?;
+        }
+        write!(formatter, "{character}")?;
+    }
+    Ok(())
 }
