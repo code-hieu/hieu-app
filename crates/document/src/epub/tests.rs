@@ -226,7 +226,7 @@ proptest! {
     }
 }
 
-fn test_step(index: u32) -> Step {
+pub(crate) fn test_step(index: u32) -> Step {
     Step {
         index,
         id_assertion: None,
@@ -240,7 +240,7 @@ fn test_step_with_id(index: u32, id: &str) -> Step {
     }
 }
 
-fn cfi_location(
+pub(crate) fn cfi_location(
     package_steps: Vec<Step>,
     content_steps: Vec<Step>,
     utf16_offset: Option<u32>,

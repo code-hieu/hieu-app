@@ -4,7 +4,10 @@ use crate::{
     Document, DocumentMetadata, ExtractedDocument, LanguageTag, SourceMap, TextOffset, TextSpan,
     epub::{
         EpubDocument,
-        tests::{book_with_inline_and_chapter_boundaries, location, unicode_fragment},
+        tests::{
+            book_with_inline_and_chapter_boundaries, cfi_location, location, test_step,
+            unicode_fragment,
+        },
     },
     txt::TxtDocument,
 };
@@ -788,9 +791,25 @@ proptest! {
         let (end, end_before, _) = &exact[indices[1]];
         let end_source = if start == end { start_after } else { end_before };
 
-        let read_caret = location(0, 0, 1);
-        let this_caret = location(0, 2, 1);
-        let collapsed_whitespace = location(0, 3, 1);
+        let package = || vec![test_step(6), test_step(2)];
+        let read_caret = cfi_location(
+            package(),
+            vec![test_step(2), test_step(2), test_step(2), test_step(1)],
+            Some(1),
+            1,
+        );
+        let this_caret = cfi_location(
+            package(),
+            vec![test_step(2), test_step(2), test_step(6), test_step(1)],
+            Some(1),
+            6,
+        );
+        let collapsed_whitespace = cfi_location(
+            package(),
+            vec![test_step(2), test_step(2), test_step(7)],
+            Some(1),
+            10,
+        );
         let this_end = TextOffset("Read this".len() as u64);
         let first_start = TextOffset("Read this ".len() as u64);
         let chapter_end = TextOffset(plaintext.find("\n\n").unwrap() as u64);
@@ -856,10 +875,36 @@ proptest! {
                     prop_assert!(end_before.as_ref() == Some(&epub_range.source.end));
                 }
                 if epub_result.text == "Read" {
-                    prop_assert!(epub_result.actual.source.end == location(0, 0, 4));
+                    prop_assert!(
+                        epub_result.actual.source.end
+                            == cfi_location(
+                                package(),
+                                vec![
+                                    test_step(2),
+                                    test_step(2),
+                                    test_step(2),
+                                    test_step(1),
+                                ],
+                                Some(4),
+                                4,
+                            )
+                    );
                 }
                 if epub_result.text == "this" {
-                    prop_assert!(epub_result.actual.source.start == location(0, 2, 0));
+                    prop_assert!(
+                        epub_result.actual.source.start
+                            == cfi_location(
+                                package(),
+                                vec![
+                                    test_step(2),
+                                    test_step(2),
+                                    test_step(6),
+                                    test_step(1),
+                                ],
+                                Some(0),
+                                5,
+                            )
+                    );
                 }
                 prop_assert_eq!(
                     (epub_result.before, epub_result.text, epub_result.after),
