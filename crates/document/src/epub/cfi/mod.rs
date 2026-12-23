@@ -1,5 +1,7 @@
 use std::fmt;
 
+use roxmltree::Node;
+
 #[cfg(test)]
 mod tests;
 
@@ -62,6 +64,28 @@ pub enum Offset {
 pub struct Step {
     pub index: u32,
     pub id_assertion: Option<IdAssertion>,
+}
+
+/// Builds the CFI step for a child element at zero-based `index`.
+pub(super) fn element_step(index: usize, node: Node<'_, '_>) -> Step {
+    let index = 2 * (index + 1);
+    Step {
+        index: u32::try_from(index).expect("parsed XML node limit keeps CFI steps within u32"),
+        id_assertion: node
+            .attribute("id")
+            .filter(|id| !id.is_empty())
+            .map(|id| IdAssertion { id: id.to_owned() }),
+    }
+}
+
+/// Builds the odd CFI step for a character-data chunk after `element_count`
+/// preceding child elements.
+pub(super) fn character_data_step(element_count: usize) -> Step {
+    let index = 2 * element_count + 1;
+    Step {
+        index: u32::try_from(index).expect("parsed XML node limit keeps CFI steps within u32"),
+        id_assertion: None,
+    }
 }
 
 impl fmt::Display for EpubCfi {

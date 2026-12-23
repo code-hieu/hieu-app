@@ -12,7 +12,7 @@ use zip::ZipArchive;
 
 use crate::LanguageTag;
 
-use super::cfi::{CfiPath, IdAssertion, Step};
+use super::cfi::{CfiPath, element_step};
 use super::{DocumentMetadata, EpubError, XHTML_NS};
 
 #[cfg(test)]
@@ -64,7 +64,7 @@ impl<'a> Archive<'a> {
             .ok_or_else(|| structure(&package_path, "missing manifest"))?;
         let (spine_index, spine) = child_with_index(root, "spine", OPF_NS)
             .ok_or_else(|| structure(&package_path, "missing spine"))?;
-        let spine_step = cfi_step(spine_index, spine);
+        let spine_step = element_step(spine_index, spine);
         let manifest = manifest
             .children()
             .filter(|&node| has_tag(node, "item", OPF_NS))
@@ -87,7 +87,7 @@ impl<'a> Archive<'a> {
             .map(|(index, node)| SpineItem {
                 idref: node.attribute("idref").map(str::to_owned),
                 package_cfi: CfiPath {
-                    package_steps: vec![spine_step.clone(), cfi_step(index, node)],
+                    package_steps: vec![spine_step.clone(), element_step(index, node)],
                     content_steps: Vec::new(),
                     offset: None,
                 },
@@ -150,7 +150,7 @@ impl<'a> Archive<'a> {
             }
             let (body_index, body) = child_with_index(root, "body", XHTML_NS)
                 .ok_or_else(|| structure(&path, "missing XHTML body"))?;
-            let body_step = cfi_step(body_index, body);
+            let body_step = element_step(body_index, body);
             let base_cfi = CfiPath {
                 package_steps: item.package_cfi.package_steps.clone(),
                 content_steps: vec![body_step],
@@ -159,18 +159,6 @@ impl<'a> Archive<'a> {
             visit(spine_index, &base_cfi, body)?;
         }
         Ok(())
-    }
-}
-
-/// Builds the CFI step for the child element at zero-based `index`.
-fn cfi_step(index: usize, node: Node<'_, '_>) -> Step {
-    let index = 2 * (index + 1);
-    Step {
-        index: u32::try_from(index).expect("parsed XML node limit keeps CFI steps within u32"),
-        id_assertion: node
-            .attribute("id")
-            .filter(|id| !id.is_empty())
-            .map(|id| IdAssertion { id: id.to_owned() }),
     }
 }
 

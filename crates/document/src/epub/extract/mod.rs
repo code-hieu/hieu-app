@@ -2,7 +2,7 @@
 
 use roxmltree::Node;
 
-use super::cfi::CfiPath;
+use super::cfi::{CfiPath, Offset, Step, character_data_step, element_step};
 use super::{EpubDocument, EpubError, EpubLocation, SourceMap, TextNodeId, TextOffset, XHTML_NS};
 
 #[cfg(test)]
@@ -56,9 +56,24 @@ struct TextContext {
     in_list_item: bool,
 }
 
+/// CFI state to apply when entering a node.
+enum EnterCfi {
+    /// An element step to append, or `None` for the starting body whose step
+    /// is already in the base content path.
+    Element(Option<Step>),
+    Text {
+        chunk_step: Step,
+        utf16_offset: usize,
+    },
+}
+
 /// A step in the depth-first walk of a body.
 enum Visit<'a, 'input> {
-    Enter(Node<'a, 'input>, TextContext),
+    Enter {
+        node: Node<'a, 'input>,
+        context: TextContext,
+        cfi: EnterCfi,
+    },
     /// Restores the previous pending whitespace if the element emitted no
     /// text; otherwise requests its closing separator.
     Leave {
@@ -66,6 +81,7 @@ enum Visit<'a, 'input> {
         text_start: usize,
         previous: Pending,
     },
+    PopCfi,
 }
 
 impl ExtractedText {
@@ -92,13 +108,19 @@ impl ExtractedText {
         &mut self,
         body: Node<'_, '_>,
         spine_index: usize,
-        _base_cfi: &CfiPath,
+        base_cfi: &CfiPath,
     ) -> Result<(), EpubError> {
+        let package_steps = base_cfi.package_steps.clone();
+        let mut content_steps = base_cfi.content_steps.clone();
         let mut next_text_node = 0;
-        let mut stack = vec![Visit::Enter(body, TextContext::default())];
+        let mut stack = vec![Visit::Enter {
+            node: body,
+            context: TextContext::default(),
+            cfi: EnterCfi::Element(None),
+        }];
         while let Some(visit) = stack.pop() {
-            let (node, mut context) = match visit {
-                Visit::Enter(node, context) => (node, context),
+            let (node, mut context, cfi) = match visit {
+                Visit::Enter { node, context, cfi } => (node, context, cfi),
                 Visit::Leave {
                     separator,
                     text_start,
@@ -111,9 +133,20 @@ impl ExtractedText {
                     }
                     continue;
                 }
+                Visit::PopCfi => {
+                    content_steps.pop();
+                    continue;
+                }
             };
 
             if node.is_text() {
+                let EnterCfi::Text {
+                    chunk_step,
+                    utf16_offset,
+                } = cfi
+                else {
+                    continue;
+                };
                 let source = EpubLocation {
                     spine_index,
                     text_node_id: TextNodeId(next_text_node),
@@ -121,7 +154,18 @@ impl ExtractedText {
                 };
                 next_text_node += 1;
                 if let Some(text) = node.text() {
-                    self.read_text(text, source, context.preformatted)?;
+                    let mut text_steps = content_steps.clone();
+                    text_steps.push(chunk_step);
+                    let text_cfi = CfiPath {
+                        package_steps: package_steps.clone(),
+                        content_steps: text_steps,
+                        offset: Some(Offset::Character {
+                            utf16_offset: u32::try_from(utf16_offset)
+                                .expect("EPUB entry size keeps UTF-16 offsets within u32"),
+                            text_assertion: None,
+                        }),
+                    };
+                    self.read_text(text, source, &text_cfi, context.preformatted)?;
                 }
             } else if node.is_element() {
                 let tag = node.tag_name();
@@ -134,6 +178,14 @@ impl ExtractedText {
                 {
                     next_text_node += node.descendants().filter(Node::is_text).count();
                     continue;
+                }
+
+                let EnterCfi::Element(step) = cfi else {
+                    continue;
+                };
+                if let Some(step) = step {
+                    content_steps.push(step);
+                    stack.push(Visit::PopCfi);
                 }
 
                 let separator = match tag.name() {
@@ -172,11 +224,35 @@ impl ExtractedText {
                 context.preformatted |= tag.name() == "pre";
                 context.in_cell |= matches!(tag.name(), "td" | "th");
                 context.in_list_item |= matches!(tag.name(), "li" | "dt" | "dd");
-                stack.extend(
-                    node.children()
-                        .rev()
-                        .map(|node| Visit::Enter(node, context)),
-                );
+
+                let mut entries = Vec::new();
+                let mut element_count = 0;
+                let mut text_offset = 0;
+                for child in node.children() {
+                    if child.is_element() {
+                        let step = element_step(element_count, child);
+                        element_count += 1;
+                        text_offset = 0;
+                        entries.push(Visit::Enter {
+                            node: child,
+                            context,
+                            cfi: EnterCfi::Element(Some(step)),
+                        });
+                    } else if child.is_text() {
+                        let step = character_data_step(element_count);
+                        let offset = text_offset;
+                        text_offset += child.text().map_or(0, |text| text.encode_utf16().count());
+                        entries.push(Visit::Enter {
+                            node: child,
+                            context,
+                            cfi: EnterCfi::Text {
+                                chunk_step: step,
+                                utf16_offset: offset,
+                            },
+                        });
+                    }
+                }
+                stack.extend(entries.into_iter().rev());
             }
         }
         Ok(())
@@ -188,6 +264,7 @@ impl ExtractedText {
         &mut self,
         text: &str,
         mut source: EpubLocation,
+        _cfi: &CfiPath,
         preformatted: bool,
     ) -> Result<(), EpubError> {
         if text.is_empty() {
