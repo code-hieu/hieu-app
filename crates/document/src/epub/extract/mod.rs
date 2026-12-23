@@ -81,7 +81,7 @@ enum Visit<'a, 'input> {
     Leave {
         separator: Separator,
         text_start: usize,
-        previous: Pending,
+        previous: Box<Pending>,
     },
     PopCfi,
 }
@@ -122,7 +122,7 @@ impl ExtractedText {
                     previous,
                 } => {
                     if text_start == self.text.len() {
-                        self.pending = previous;
+                        self.pending = *previous;
                     } else {
                         self.request(separator);
                     }
@@ -215,7 +215,7 @@ impl ExtractedText {
                     stack.push(Visit::Leave {
                         separator,
                         text_start: self.text.len(),
-                        previous: self.pending.clone(),
+                        previous: Box::new(self.pending.clone()),
                     });
                     self.request(separator);
                 }
