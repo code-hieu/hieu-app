@@ -1,6 +1,6 @@
 //! Extracts EPUB metadata and plaintext while preserving XHTML source locations.
 
-use std::io;
+use std::{cmp::Ordering, io};
 
 use thiserror::Error;
 use zip::result::ZipError;
@@ -22,10 +22,132 @@ const XHTML_NS: &str = "http://www.w3.org/1999/xhtml";
 
 /// A point in an EPUB content document, identified by its CFI and a cached
 /// whole-document UTF-16 offset for ordering and arithmetic.
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EpubLocation {
     document_utf16_offset: usize,
     cfi: EpubCfi,
+}
+
+impl Ord for EpubLocation {
+    /// Orders locations primarily by their whole-document UTF-16 offset, using
+    /// the point CFI path as a deterministic tie-break for shared boundaries.
+    ///
+    /// This is only a valid document order under the invariants of our
+    /// extraction:
+    /// - Both locations belong to the same extracted EPUB document.
+    /// - `document_utf16_offset` is assigned monotonically in document order.
+    /// - CFI paths use the EPUB CFI child-element and character-chunk numbering
+    ///   in document order for this extractor.
+    /// - Point CFIs have package steps followed by content steps and, for text
+    ///   locations, a UTF-16 character offset.
+    /// - Equal offsets represent shared source boundaries or the same CFI point.
+    ///
+    /// The tie-break compares step indices before assertions; assertions only
+    /// refine otherwise-equal paths so this ordering remains consistent with
+    /// equality. It is not a general implementation of all EPUB CFI sorting
+    /// rules: ranges, temporal/spatial offsets, virtual steps, side bias, and
+    /// CFIs from different publications or extraction conventions are outside
+    /// its contract.
+    fn cmp(&self, other: &Self) -> Ordering {
+        self.document_utf16_offset
+            .cmp(&other.document_utf16_offset)
+            .then_with(|| compare_cfi(&self.cfi, &other.cfi))
+    }
+}
+
+impl PartialOrd for EpubLocation {
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+fn compare_cfi(left: &EpubCfi, right: &EpubCfi) -> Ordering {
+    match (left, right) {
+        (EpubCfi::Point(left), EpubCfi::Point(right)) => compare_path(left, right),
+        (EpubCfi::Range(left), EpubCfi::Range(right)) => compare_path(&left.parent, &right.parent)
+            .then_with(|| compare_local_path(&left.start, &right.start))
+            .then_with(|| compare_local_path(&left.end, &right.end)),
+        (EpubCfi::Point(_), EpubCfi::Range(_)) => Ordering::Less,
+        (EpubCfi::Range(_), EpubCfi::Point(_)) => Ordering::Greater,
+    }
+}
+
+fn compare_path(left: &CfiPath, right: &CfiPath) -> Ordering {
+    compare_steps(&left.package_steps, &right.package_steps)
+        .then_with(|| compare_steps(&left.content_steps, &right.content_steps))
+        .then_with(|| compare_offset(&left.offset, &right.offset))
+}
+
+fn compare_local_path(left: &cfi::LocalPath, right: &cfi::LocalPath) -> Ordering {
+    compare_steps(&left.steps, &right.steps)
+        .then_with(|| compare_offset(&left.offset, &right.offset))
+}
+
+fn compare_steps(left: &[cfi::Step], right: &[cfi::Step]) -> Ordering {
+    for (left, right) in left.iter().zip(right) {
+        let ordering = left
+            .index
+            .cmp(&right.index)
+            .then_with(|| compare_id_assertion(&left.id_assertion, &right.id_assertion));
+        if ordering != Ordering::Equal {
+            return ordering;
+        }
+    }
+    left.len().cmp(&right.len())
+}
+
+fn compare_id_assertion(
+    left: &Option<cfi::IdAssertion>,
+    right: &Option<cfi::IdAssertion>,
+) -> Ordering {
+    match (left, right) {
+        (None, None) => Ordering::Equal,
+        (None, Some(_)) => Ordering::Less,
+        (Some(_), None) => Ordering::Greater,
+        (Some(left), Some(right)) => left.id.cmp(&right.id),
+    }
+}
+
+fn compare_offset(left: &Option<cfi::Offset>, right: &Option<cfi::Offset>) -> Ordering {
+    match (left, right) {
+        (None, None) => Ordering::Equal,
+        (None, Some(_)) => Ordering::Less,
+        (Some(_), None) => Ordering::Greater,
+        (
+            Some(cfi::Offset::Character {
+                utf16_offset: left_offset,
+                text_assertion: left_assertion,
+            }),
+            Some(cfi::Offset::Character {
+                utf16_offset: right_offset,
+                text_assertion: right_assertion,
+            }),
+        ) => left_offset
+            .cmp(right_offset)
+            .then_with(|| compare_text_assertion(left_assertion, right_assertion)),
+    }
+}
+
+fn compare_text_assertion(
+    left: &Option<cfi::TextAssertion>,
+    right: &Option<cfi::TextAssertion>,
+) -> Ordering {
+    match (left, right) {
+        (None, None) => Ordering::Equal,
+        (None, Some(_)) => Ordering::Less,
+        (Some(_), None) => Ordering::Greater,
+        (Some(left), Some(right)) => compare_optional_string(&left.before, &right.before)
+            .then_with(|| compare_optional_string(&left.after, &right.after)),
+    }
+}
+
+fn compare_optional_string(left: &Option<String>, right: &Option<String>) -> Ordering {
+    match (left, right) {
+        (None, None) => Ordering::Equal,
+        (None, Some(_)) => Ordering::Less,
+        (Some(_), None) => Ordering::Greater,
+        (Some(left), Some(right)) => left.cmp(right),
+    }
 }
 
 /// An error opening an EPUB, reading its contents, or mapping extracted text.
