@@ -2,9 +2,9 @@ use std::fmt::Write as _;
 
 use proptest::prelude::*;
 
-use super::super::cfi::CfiPath;
+use super::super::cfi::{CfiPath, EpubCfi, Offset, Step};
 use super::super::tests::location;
-use super::{EpubDocument, ExtractedText, SourceMap, TextOffset, XHTML_NS};
+use super::{EpubDocument, EpubLocation, ExtractedText, SourceMap, TextOffset, XHTML_NS};
 
 /// Wraps an XHTML fragment in a body and extracts it at spine index zero.
 fn single_chapter(body: &str) -> (String, SourceMap<EpubDocument>) {
@@ -278,5 +278,239 @@ proptest! {
             );
             prop_assert_eq!(map.get_text_offsets(loc), (Some(byte), Some(byte)));
         }
+    }
+}
+
+#[derive(Clone, Debug)]
+enum TestNode {
+    Text(String),
+    Element {
+        tag: &'static str,
+        id: Option<&'static str>,
+        children: Vec<TestNode>,
+    },
+    Hidden {
+        children: Vec<TestNode>,
+    },
+    Comment(String),
+    Pi(String),
+}
+
+fn visible_text() -> impl Strategy<Value = String> {
+    let character = prop_oneof![
+        3 => proptest::char::range('a', 'z'),
+        2 => proptest::sample::select(vec!['é', '字', '😀', '\u{0301}']),
+    ];
+    proptest::collection::vec(character, 1..=4)
+        .prop_map(|characters| characters.into_iter().collect())
+}
+
+fn alphanumeric_text() -> impl Strategy<Value = String> {
+    proptest::collection::vec(proptest::char::range('a', 'z'), 1..=4)
+        .prop_map(|characters| characters.into_iter().collect())
+}
+
+fn test_node() -> BoxedStrategy<TestNode> {
+    let leaf = prop_oneof![
+        visible_text().prop_map(TestNode::Text),
+        alphanumeric_text().prop_map(TestNode::Comment),
+        alphanumeric_text().prop_map(TestNode::Pi),
+    ];
+    leaf.prop_recursive(3, 24, 3, |inner| {
+        prop_oneof![
+            (
+                proptest::sample::select(vec!["span", "em", "strong"]),
+                proptest::option::of(proptest::sample::select(vec!["id-a", "id-b", "id-c"])),
+                proptest::collection::vec(inner.clone(), 1..=3),
+            )
+                .prop_map(|(tag, id, children)| TestNode::Element {
+                    tag,
+                    id,
+                    children
+                }),
+            proptest::collection::vec(inner, 1..=3)
+                .prop_map(|children| TestNode::Hidden { children }),
+        ]
+    })
+    .boxed()
+}
+
+fn render_nodes(nodes: &[TestNode], output: &mut String) {
+    for node in nodes {
+        match node {
+            TestNode::Text(text) => output.push_str(text),
+            TestNode::Element { tag, id, children } => {
+                write!(output, "<{tag}").unwrap();
+                if let Some(id) = id {
+                    write!(output, r#" id="{id}""#).unwrap();
+                }
+                output.push('>');
+                render_nodes(children, output);
+                write!(output, "</{tag}>").unwrap();
+            }
+            TestNode::Hidden { children } => {
+                output.push_str(r#"<span hidden="hidden">"#);
+                render_nodes(children, output);
+                output.push_str("</span>");
+            }
+            TestNode::Comment(text) => write!(output, "<!--{text}-->").unwrap(),
+            TestNode::Pi(text) => write!(output, "<?pi data{text}?>").unwrap(),
+        }
+    }
+}
+
+struct ExpectedDocument {
+    plaintext: String,
+    locations: Vec<EpubLocation>,
+    text_nodes: Vec<ExpectedTextNode>,
+}
+
+struct ExpectedTextNode {
+    text_start: usize,
+    text_end: usize,
+    start: EpubLocation,
+    end: EpubLocation,
+}
+
+#[derive(Default)]
+struct ExpectedBuilder {
+    plaintext: String,
+    locations: Vec<EpubLocation>,
+    text_nodes: Vec<ExpectedTextNode>,
+    document_utf16_offset: usize,
+}
+
+impl ExpectedBuilder {
+    fn visit_children(&mut self, children: &[TestNode], content_steps: &[Step]) {
+        let mut element_count = 0usize;
+        let mut chunk_utf16_offset = 0usize;
+        for child in children {
+            match child {
+                TestNode::Text(text) => {
+                    let mut steps = content_steps.to_vec();
+                    steps.push(Step {
+                        index: u32::try_from(2 * element_count + 1).unwrap(),
+                        id_assertion: None,
+                    });
+                    let utf16_len = text.encode_utf16().count();
+                    let start_utf16 = u32::try_from(chunk_utf16_offset).unwrap();
+                    let end_utf16 = u32::try_from(chunk_utf16_offset + utf16_len).unwrap();
+                    let start = EpubLocation {
+                        document_utf16_offset: self.document_utf16_offset,
+                        cfi: EpubCfi::Point(CfiPath {
+                            package_steps: Vec::new(),
+                            content_steps: steps.clone(),
+                            offset: Some(Offset::Character {
+                                utf16_offset: start_utf16,
+                                text_assertion: None,
+                            }),
+                        }),
+                    };
+                    let end = EpubLocation {
+                        document_utf16_offset: self.document_utf16_offset + utf16_len,
+                        cfi: EpubCfi::Point(CfiPath {
+                            package_steps: Vec::new(),
+                            content_steps: steps,
+                            offset: Some(Offset::Character {
+                                utf16_offset: end_utf16,
+                                text_assertion: None,
+                            }),
+                        }),
+                    };
+                    let text_start = self.plaintext.len();
+                    self.plaintext.push_str(text);
+                    let text_end = self.plaintext.len();
+                    self.locations.push(start.clone());
+                    self.locations.push(end.clone());
+                    self.text_nodes.push(ExpectedTextNode {
+                        text_start,
+                        text_end,
+                        start,
+                        end,
+                    });
+                    self.document_utf16_offset += utf16_len;
+                    chunk_utf16_offset += utf16_len;
+                }
+                TestNode::Element { id, children, .. } => {
+                    let mut steps = content_steps.to_vec();
+                    steps.push(Step {
+                        index: u32::try_from(2 * (element_count + 1)).unwrap(),
+                        id_assertion: id
+                            .map(|id| super::super::cfi::IdAssertion { id: id.to_owned() }),
+                    });
+                    element_count += 1;
+                    chunk_utf16_offset = 0;
+                    self.visit_children(children, &steps);
+                }
+                TestNode::Hidden { children } => {
+                    element_count += 1;
+                    chunk_utf16_offset = 0;
+                    self.document_utf16_offset += text_utf16_len(children);
+                }
+                TestNode::Comment(_) | TestNode::Pi(_) => {}
+            }
+        }
+    }
+}
+
+fn text_utf16_len(nodes: &[TestNode]) -> usize {
+    nodes
+        .iter()
+        .map(|node| match node {
+            TestNode::Text(text) => text.encode_utf16().count(),
+            TestNode::Element { children, .. } | TestNode::Hidden { children } => {
+                text_utf16_len(children)
+            }
+            TestNode::Comment(_) | TestNode::Pi(_) => 0,
+        })
+        .sum()
+}
+
+fn expected_document(nodes: &[TestNode]) -> ExpectedDocument {
+    let mut builder = ExpectedBuilder::default();
+    builder.visit_children(nodes, &[]);
+    ExpectedDocument {
+        plaintext: builder.plaintext,
+        locations: builder.locations,
+        text_nodes: builder.text_nodes,
+    }
+}
+
+proptest! {
+    #[test]
+    fn generated_locations_follow_document_order(
+        nodes in proptest::collection::vec(test_node(), 0..=6),
+    ) {
+        let mut body = String::new();
+        render_nodes(&nodes, &mut body);
+        let expected = expected_document(&nodes);
+        let (plaintext, map) = single_chapter(&body);
+
+        prop_assert_eq!(plaintext.as_str(), expected.plaintext.as_str());
+
+        for text in &expected.text_nodes {
+            let start_offset = TextOffset(text.text_start as u64);
+            let end_offset = TextOffset(text.text_end as u64);
+            prop_assert_eq!(
+                map.get_text_offsets(text.start.clone()),
+                (Some(start_offset), Some(start_offset)),
+            );
+            prop_assert_eq!(
+                map.get_text_offsets(text.end.clone()),
+                (Some(end_offset), Some(end_offset)),
+            );
+        }
+
+        for pair in expected.locations.windows(2) {
+            prop_assert!(
+                pair[0] <= pair[1],
+                "locations out of document order: {:?} > {:?}",
+                pair[0],
+                pair[1],
+            );
+        }
+        let mut sorted = expected.locations.clone();
+        sorted.sort();
+        prop_assert_eq!(sorted, expected.locations);
     }
 }
