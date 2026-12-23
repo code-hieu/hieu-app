@@ -22,6 +22,30 @@ fn single_chapter(body: &str) -> (String, SourceMap<EpubDocument>) {
     extracted.finish()
 }
 
+fn location_with_steps(
+    steps: &[u32],
+    utf16_offset: u32,
+    document_utf16_offset: usize,
+) -> EpubLocation {
+    EpubLocation {
+        document_utf16_offset,
+        cfi: EpubCfi::Point(CfiPath {
+            package_steps: Vec::new(),
+            content_steps: steps
+                .iter()
+                .map(|&index| Step {
+                    index,
+                    id_assertion: None,
+                })
+                .collect(),
+            offset: Some(Offset::Character {
+                utf16_offset,
+                text_assertion: None,
+            }),
+        }),
+    }
+}
+
 #[test]
 fn flattens_html_structure_without_adding_spaces_inside_words() {
     let (plaintext, map) = single_chapter(concat!(
@@ -39,8 +63,9 @@ fn flattens_html_structure_without_adding_spaces_inside_words() {
         plaintext,
         "Title\n\nunbroken and linked text\n\nline 字\n\nOne\nTwo\n\nCol 1\tCol 2\nA\tB\n\n  a\n b\t "
     );
+    let title_start = location_with_steps(&[4, 1], 0, 11);
     let (before, after) = map.get_source_locations(TextOffset(0));
-    assert!(before == Some(location(0, 1, 0)));
+    assert!(before == Some(title_start.clone()));
     assert!(after == before);
 }
 
@@ -50,23 +75,23 @@ fn maps_decoded_unicode_and_brackets_collapsed_whitespace() {
     assert_eq!(plaintext, "unbroken café\u{a0}&😀\n\nnext");
 
     let (before, after) = map.get_source_locations(TextOffset(2));
-    assert!(before == Some(location(0, 0, 2)));
-    assert!(after == Some(location(0, 1, 0)));
+    assert!(before == Some(location_with_steps(&[2, 1], 2, 2)));
+    assert!(after == Some(location_with_steps(&[2, 2, 1], 0, 2)));
     assert_eq!(
-        map.get_text_offsets(location(0, 2, 1)),
+        map.get_text_offsets(location_with_steps(&[2, 3], 1, 9)),
         (Some(TextOffset(8)), Some(TextOffset(9)))
     );
     assert_eq!(
-        map.get_text_offsets(location(0, 2, 7)),
+        map.get_text_offsets(location_with_steps(&[2, 3], 7, 15)),
         (Some(TextOffset(16)), Some(TextOffset(16)))
     );
     assert_eq!(
-        map.get_text_offsets(location(0, 2, 9)),
+        map.get_text_offsets(location_with_steps(&[2, 3], 9, 17)),
         (Some(TextOffset(17)), Some(TextOffset(21)))
     );
     let (before, after) = map.get_source_locations(TextOffset(22));
-    assert!(before == Some(location(0, 2, 10)));
-    assert!(after == Some(location(0, 3, 0)));
+    assert!(before == Some(location_with_steps(&[2, 3], 10, 18)));
+    assert!(after == Some(location_with_steps(&[4, 1], 0, 18)));
 }
 
 #[test]
@@ -75,12 +100,12 @@ fn preserves_a_literal_space_at_an_inline_boundary() {
     assert_eq!(plaintext, "A B");
 
     assert_eq!(
-        map.get_text_offsets(location(0, 0, 1)),
+        map.get_text_offsets(location_with_steps(&[2, 2, 1], 1, 1)),
         (Some(TextOffset(1)), Some(TextOffset(1)))
     );
     let (before, after) = map.get_source_locations(TextOffset(2));
-    assert!(before == Some(location(0, 0, 2)));
-    assert!(after == Some(location(0, 1, 0)));
+    assert!(before == Some(location_with_steps(&[2, 2, 1], 2, 2)));
+    assert!(after == Some(location_with_steps(&[2, 3], 0, 2)));
 }
 
 /// Generates nonempty text safe to insert into XHTML without escaping, including
@@ -175,7 +200,8 @@ proptest! {
                 "plaintext byte {}", byte,
             );
             if expected.is_char_boundary(byte) {
-                let loc = location(0, 0, expected[..byte].encode_utf16().count());
+                let utf16_offset = expected[..byte].encode_utf16().count();
+                let loc = location_with_steps(&[2, 1], utf16_offset as u32, utf16_offset);
                 prop_assert!(
                     anchors.0.as_ref() == Some(&loc) && anchors.1.as_ref() == Some(&loc),
                     "plaintext byte {}", byte,
@@ -184,7 +210,7 @@ proptest! {
             }
         }
         for offset in 0..=expected.encode_utf16().count() + 1 {
-            let loc = location(0, 0, offset);
+            let loc = location_with_steps(&[2, 1], offset as u32, offset);
             prop_assert_eq!(
                 numeric_map.get_text_offsets(loc.clone()),
                 literal_map.get_text_offsets(loc),
