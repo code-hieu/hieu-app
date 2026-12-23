@@ -1,9 +1,12 @@
-use std::fmt;
+use std::{fmt, str::FromStr};
 
 use roxmltree::Node;
 
+mod parser;
 #[cfg(test)]
 mod tests;
+
+pub use parser::CfiParseError;
 
 /// A parsed EPUB Canonical Fragment Identifier.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -64,6 +67,14 @@ pub enum Offset {
 pub struct Step {
     pub index: u32,
     pub id_assertion: Option<IdAssertion>,
+}
+
+impl FromStr for EpubCfi {
+    type Err = CfiParseError;
+
+    fn from_str(input: &str) -> Result<Self, Self::Err> {
+        Self::parse(input)
+    }
 }
 
 /// Builds the CFI step for a child element at zero-based `index`.
