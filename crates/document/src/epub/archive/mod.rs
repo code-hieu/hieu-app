@@ -62,8 +62,9 @@ impl<'a> Archive<'a> {
         }
         let manifest = child(root, "manifest", OPF_NS)
             .ok_or_else(|| structure(&package_path, "missing manifest"))?;
-        let spine = child(root, "spine", OPF_NS)
+        let (spine_index, spine) = child_with_index(root, "spine", OPF_NS)
             .ok_or_else(|| structure(&package_path, "missing spine"))?;
+        let spine_step = cfi_step(spine_index, spine);
         let manifest = manifest
             .children()
             .filter(|&node| has_tag(node, "item", OPF_NS))
@@ -78,12 +79,6 @@ impl<'a> Archive<'a> {
                 ))
             })
             .collect();
-        let spine_step = root
-            .children()
-            .filter(Node::is_element)
-            .enumerate()
-            .find_map(|(index, node)| (node == spine).then(|| cfi_step(index, node)))
-            .ok_or_else(|| structure(&package_path, "missing spine element"))?;
         let spine = spine
             .children()
             .filter(Node::is_element)
@@ -153,14 +148,9 @@ impl<'a> Archive<'a> {
             if !has_tag(root, "html", XHTML_NS) {
                 return Err(structure(&path, "missing XHTML root element"));
             }
-            let body = child(root, "body", XHTML_NS)
+            let (body_index, body) = child_with_index(root, "body", XHTML_NS)
                 .ok_or_else(|| structure(&path, "missing XHTML body"))?;
-            let body_step = root
-                .children()
-                .filter(Node::is_element)
-                .enumerate()
-                .find_map(|(index, node)| (node == body).then(|| cfi_step(index, node)))
-                .ok_or_else(|| structure(&path, "missing XHTML body"))?;
+            let body_step = cfi_step(body_index, body);
             let base_cfi = CfiPath {
                 package_steps: item.package_cfi.package_steps.clone(),
                 content_steps: vec![body_step],
@@ -305,13 +295,26 @@ fn has_tag(node: Node<'_, '_>, name: &str, namespace: &str) -> bool {
         || (node.is_element() && node.tag_name().namespace().is_none() && node.has_tag_name(name))
 }
 
+/// Finds the first direct child matching the same rules as [`has_tag`], along
+/// with its zero-based index among the parent's element children.
+fn child_with_index<'a, 'input>(
+    node: Node<'a, 'input>,
+    name: &str,
+    namespace: &str,
+) -> Option<(usize, Node<'a, 'input>)> {
+    node.children()
+        .filter(Node::is_element)
+        .enumerate()
+        .find(|&(_, node)| has_tag(node, name, namespace))
+}
+
 /// Finds the first direct child matching the same rules as [`has_tag`].
 fn child<'a, 'input>(
     node: Node<'a, 'input>,
     name: &str,
     namespace: &str,
 ) -> Option<Node<'a, 'input>> {
-    node.children().find(|&node| has_tag(node, name, namespace))
+    child_with_index(node, name, namespace).map(|(_, node)| node)
 }
 
 /// Follows manifest fallbacks to the first XHTML URL. A chain ending at a
