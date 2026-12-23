@@ -30,6 +30,8 @@ struct Pending {
     space_source: Option<EpubLocation>,
     /// CFI location of the same literal space.
     space_cfi: Option<CfiPath>,
+    /// Whole-document UTF-16 offset of the same literal space.
+    space_document_utf16_offset: Option<usize>,
 }
 
 /// Accumulates plaintext and its source map across spine items.
@@ -37,6 +39,7 @@ pub(super) struct ExtractedText {
     text: String,
     source_map: SourceMap<EpubDocument>,
     pending: Pending,
+    document_utf16_offset: usize,
 }
 
 impl Default for ExtractedText {
@@ -46,6 +49,7 @@ impl Default for ExtractedText {
             text: String::new(),
             source_map: SourceMap::empty(),
             pending: Pending::default(),
+            document_utf16_offset: 0,
         }
     }
 }
@@ -167,7 +171,13 @@ impl ExtractedText {
                             text_assertion: None,
                         }),
                     };
-                    self.read_text(text, source, &mut text_cfi, context.preformatted)?;
+                    self.document_utf16_offset = self.read_text(
+                        text,
+                        source,
+                        &mut text_cfi,
+                        self.document_utf16_offset,
+                        context.preformatted,
+                    )?;
                 }
             } else if node.is_element() {
                 let tag = node.tag_name();
@@ -178,7 +188,16 @@ impl ExtractedText {
                         "script" | "style" | "template" | "rt" | "rp" | "rtc" | "svg" | "math"
                     )
                 {
-                    next_text_node += node.descendants().filter(Node::is_text).count();
+                    let mut skipped_text_nodes = 0;
+                    let mut skipped_utf16 = 0;
+                    for descendant in node.descendants().filter(Node::is_text) {
+                        skipped_text_nodes += 1;
+                        skipped_utf16 += descendant
+                            .text()
+                            .map_or(0, |text| text.encode_utf16().count());
+                    }
+                    next_text_node += skipped_text_nodes;
+                    self.document_utf16_offset += skipped_utf16;
                     continue;
                 }
 
@@ -267,14 +286,16 @@ impl ExtractedText {
         text: &str,
         mut source: EpubLocation,
         cfi: &mut CfiPath,
+        mut document_utf16_offset: usize,
         preformatted: bool,
-    ) -> Result<(), EpubError> {
+    ) -> Result<usize, EpubError> {
         if text.is_empty() {
-            return Ok(());
+            return Ok(document_utf16_offset);
         }
         if preformatted {
             self.flush()?;
-            return self.emit(text, source, cfi);
+            self.emit(text, source, cfi, document_utf16_offset)?;
+            return Ok(document_utf16_offset + text.encode_utf16().count());
         }
 
         let mut whitespace = text.match_indices(is_collapsible_space).peekable();
@@ -293,25 +314,30 @@ impl ExtractedText {
             if run_start < start {
                 let run = &text[run_start..start];
                 self.flush()?;
-                self.emit(run, source.clone(), cfi)?;
+                self.emit(run, source.clone(), cfi, document_utf16_offset)?;
                 let utf16_len = run.encode_utf16().count();
                 source.utf16_offset += utf16_len;
+                document_utf16_offset += utf16_len;
                 advance_cfi_offset(cfi, utf16_len);
             }
             let untouched_space = single_space && self.pending.separator == Separator::None;
             self.request(Separator::Space);
             self.pending.space_source = untouched_space.then(|| source.clone());
             self.pending.space_cfi = untouched_space.then(|| cfi.clone());
+            self.pending.space_document_utf16_offset =
+                untouched_space.then_some(document_utf16_offset);
             let utf16_len = end - start;
             source.utf16_offset += utf16_len;
+            document_utf16_offset += utf16_len;
             advance_cfi_offset(cfi, utf16_len);
             run_start = end;
         }
         if run_start < text.len() {
             self.flush()?;
-            self.emit(&text[run_start..], source, cfi)?;
+            self.emit(&text[run_start..], source, cfi, document_utf16_offset)?;
+            document_utf16_offset += text[run_start..].encode_utf16().count();
         }
-        Ok(())
+        Ok(document_utf16_offset)
     }
 
     /// Keeps the strongest separator request and clears the saved space source
@@ -321,6 +347,7 @@ impl ExtractedText {
             self.pending.separator = separator;
             self.pending.space_source = None;
             self.pending.space_cfi = None;
+            self.pending.space_document_utf16_offset = None;
         }
     }
 
@@ -343,8 +370,12 @@ impl ExtractedText {
         } else {
             match pending.separator {
                 Separator::Space => {
-                    if let (Some(source), Some(cfi)) = (pending.space_source, pending.space_cfi) {
-                        return self.emit(" ", source, &cfi);
+                    if let (Some(source), Some(cfi), Some(document_utf16_offset)) = (
+                        pending.space_source,
+                        pending.space_cfi,
+                        pending.space_document_utf16_offset,
+                    ) {
+                        return self.emit(" ", source, &cfi, document_utf16_offset);
                     }
                     self.text.push(' ');
                 }
@@ -357,7 +388,13 @@ impl ExtractedText {
 
     /// Maps a nonempty, unchanged run at the current plaintext byte offset
     /// before appending it.
-    fn emit(&mut self, text: &str, source: EpubLocation, _cfi: &CfiPath) -> Result<(), EpubError> {
+    fn emit(
+        &mut self,
+        text: &str,
+        source: EpubLocation,
+        _cfi: &CfiPath,
+        _document_utf16_offset: usize,
+    ) -> Result<(), EpubError> {
         self.source_map
             .map_run(TextOffset(self.text.len() as u64), source, text)
             .map_err(EpubError::MapRun)?;
