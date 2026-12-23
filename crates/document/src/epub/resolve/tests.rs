@@ -1,6 +1,6 @@
 use super::super::archive::tests::book;
 use super::super::cfi::EpubCfi;
-use super::{CfiResolveError, EpubDocument, EpubRange, EpubResolver, ResolvedEpubCfi};
+use super::{CfiResolveError, EpubDocument, EpubResolver, ResolvedEpubCfi};
 use crate::{Document, PieceId, TextOffset};
 use proptest::prelude::*;
 
@@ -216,6 +216,118 @@ proptest! {
         let mut resolver = document.resolver().unwrap();
         if let Ok(cfi) = EpubCfi::parse(&input) {
             let _ = resolver.resolve(&cfi);
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+enum DocNode {
+    Text(String),
+    Element {
+        tag: &'static str,
+        id: Option<&'static str>,
+        children: Vec<DocNode>,
+    },
+    Hidden(Vec<DocNode>),
+    Comment(String),
+    Pi(String),
+}
+
+fn doc_text() -> impl Strategy<Value = String> {
+    let character = prop_oneof![
+        3 => proptest::char::range('a', 'z'),
+        2 => proptest::sample::select(vec!['é', '字', '😀', '\u{0301}']),
+    ];
+    proptest::collection::vec(character, 0..=4)
+        .prop_map(|characters| characters.into_iter().collect())
+}
+
+fn doc_name() -> impl Strategy<Value = String> {
+    proptest::collection::vec(proptest::char::range('a', 'z'), 1..=4)
+        .prop_map(|characters| characters.into_iter().collect())
+}
+
+fn doc_node() -> BoxedStrategy<DocNode> {
+    let leaf = prop_oneof![
+        doc_text().prop_map(DocNode::Text),
+        doc_name().prop_map(DocNode::Comment),
+        doc_name().prop_map(DocNode::Pi),
+    ];
+    leaf.prop_recursive(3, 24, 3, |inner| {
+        prop_oneof![
+            (
+                proptest::sample::select(vec!["span", "em", "strong"]),
+                proptest::option::of(proptest::sample::select(vec!["id-a", "id-b", "id-c"])),
+                proptest::collection::vec(inner.clone(), 0..=3),
+            )
+                .prop_map(|(tag, id, children)| DocNode::Element { tag, id, children }),
+            proptest::collection::vec(inner, 0..=3).prop_map(DocNode::Hidden),
+        ]
+    })
+    .boxed()
+}
+
+fn render_nodes(nodes: &[DocNode], output: &mut String) {
+    use std::fmt::Write as _;
+
+    for node in nodes {
+        match node {
+            DocNode::Text(text) => output.push_str(text),
+            DocNode::Element { tag, id, children } => {
+                write!(output, "<{tag}").unwrap();
+                if let Some(id) = id {
+                    write!(output, r#" id="{id}""#).unwrap();
+                }
+                output.push('>');
+                render_nodes(children, output);
+                write!(output, "</{tag}>").unwrap();
+            }
+            DocNode::Hidden(children) => {
+                output.push_str(r#"<span hidden="hidden">"#);
+                render_nodes(children, output);
+                output.push_str("</span>");
+            }
+            DocNode::Comment(text) => write!(output, "<!--{text}-->").unwrap(),
+            DocNode::Pi(text) => write!(output, "<?pi data{text}?>").unwrap(),
+        }
+    }
+}
+
+fn document_from_body(body: &str) -> EpubDocument {
+    let xhtml = format!("<html><body>{body}</body></html>");
+    EpubDocument::new(book(
+        r#"<item id="main" href="main.xhtml" media-type="application/xhtml+xml"/>"#,
+        r#"<itemref idref="main"/>"#,
+        &[("OPS/package/main.xhtml", xhtml.as_bytes())],
+    ))
+}
+
+proptest! {
+    #[test]
+    fn generated_locations_round_trip_to_the_same_location(
+        first in doc_text(),
+        nodes in proptest::collection::vec(doc_node(), 0..=5),
+    ) {
+        let mut body = first;
+        render_nodes(&nodes, &mut body);
+        let document = document_from_body(&body);
+        let extracted = document.extract().unwrap();
+        let piece = extracted.piece(PieceId::new(0)).unwrap();
+        let map = piece.source_map();
+        let text = piece.text();
+        let mut resolver = document.resolver().unwrap();
+
+        for byte in text
+            .char_indices()
+            .map(|(offset, _)| offset)
+            .chain([text.len()])
+        {
+            let (before, after) = map.get_source_locations(TextOffset(byte as u64));
+            for location in [before, after].into_iter().flatten() {
+                let cfi = EpubCfi::parse(&location.cfi.to_string()).unwrap();
+                let resolved = resolver.resolve(&cfi).unwrap();
+                prop_assert_eq!(resolved, ResolvedEpubCfi::Point(Box::new(location)));
+            }
         }
     }
 }
