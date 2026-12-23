@@ -1,0 +1,15 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc d49c9f6a40b5817f708baa30e73893232321c224718892f4ead3732f8d12a1f3 # shrinks to fragments = [("a", "em"), ("a", "em")]
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc 2e0253de182f8784d845a1de3a92debd06e63828331968f4154b355e8452d1d9 # shrinks to characters = []
+cc 10a1cfe058973a35d37a043b7768b809e1617e1e517048fbdad0222d66b5e3eb # shrinks to left = "a", right = "a", hidden = ["a"]

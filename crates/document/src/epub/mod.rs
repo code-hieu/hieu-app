@@ -1,6 +1,6 @@
 //! Extracts EPUB metadata and plaintext while preserving XHTML source locations.
 
-use std::{cmp::Ordering, io};
+use std::io;
 
 use thiserror::Error;
 use zip::result::ZipError;
@@ -8,6 +8,7 @@ use zip::result::ZipError;
 use super::source_map::MapRunError;
 use super::{Document, DocumentMetadata, ExtractedDocument, SourceMap, TextOffset};
 use archive::Archive;
+use cfi::{CfiPath, EpubCfi, Offset};
 use extract::ExtractedText;
 
 mod archive;
@@ -19,35 +20,12 @@ pub(super) mod tests;
 
 const XHTML_NS: &str = "http://www.w3.org/1999/xhtml";
 
-/// The zero-based text-node ordinal under the parsed XHTML body, including
-/// nodes skipped by extraction. A renderer must preserve these identities.
-#[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
-struct TextNodeId(usize);
-
-/// A UTF-16 offset within a parsed XHTML text node, identified by its
-/// zero-based node ID and original zero-based spine index.
-#[derive(Clone, PartialEq, Eq)]
+/// A point in an EPUB content document, identified by its CFI and a cached
+/// whole-document UTF-16 offset for ordering and arithmetic.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub struct EpubLocation {
-    spine_index: usize,
-    text_node_id: TextNodeId,
-    utf16_offset: usize,
-}
-
-impl Ord for EpubLocation {
-    /// Orders locations by spine item, then text node, then offset within it.
-    fn cmp(&self, other: &Self) -> Ordering {
-        self.spine_index
-            .cmp(&other.spine_index)
-            .then_with(|| self.text_node_id.cmp(&other.text_node_id))
-            .then_with(|| self.utf16_offset.cmp(&other.utf16_offset))
-    }
-}
-
-impl PartialOrd for EpubLocation {
-    /// Uses the same total order as [`Ord::cmp`]; any two locations are comparable.
-    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
-        Some(self.cmp(other))
-    }
+    document_utf16_offset: usize,
+    cfi: EpubCfi,
 }
 
 /// An error opening an EPUB, reading its contents, or mapping extracted text.
@@ -104,13 +82,11 @@ impl Document for EpubDocument {
     type Error = EpubError;
 
     /// Reads package metadata and extracts XHTML bodies in spine order,
-    /// mapping plaintext back to their original spine indices.
+    /// mapping plaintext back to their source locations.
     fn extract(&self) -> Result<ExtractedDocument<Self>, Self::Error> {
         let (mut archive, metadata) = Archive::open(&self.bytes)?;
         let mut extracted = ExtractedText::default();
-        archive.for_each_xhtml_body(|spine_index, base_cfi, body| {
-            extracted.push_body(spine_index, base_cfi, body)
-        })?;
+        archive.for_each_xhtml_body(|_, base_cfi, body| extracted.push_body(base_cfi, body))?;
         let (plaintext, source_map) = extracted.finish();
 
         Ok(ExtractedDocument {
@@ -125,22 +101,36 @@ impl Document for EpubDocument {
         character.len_utf16()
     }
 
-    /// Measures a forward UTF-16 distance within one text node of one spine item.
-    /// Returns `None` if the locations cross nodes or `end` precedes `start`.
+    /// Measures a forward whole-document UTF-16 distance.
     fn source_distance(start: &EpubLocation, end: &EpubLocation) -> Option<usize> {
-        if start.spine_index != end.spine_index || start.text_node_id != end.text_node_id {
-            return None;
-        }
-
-        end.utf16_offset.checked_sub(start.utf16_offset)
+        end.document_utf16_offset
+            .checked_sub(start.document_utf16_offset)
     }
 
-    /// Adds a UTF-16 distance without changing the spine item or node ID.
-    /// Checks for overflow; the caller supplies a distance within the node.
+    /// Adds a UTF-16 distance to a source location.
     fn advance_source(start: &EpubLocation, distance: usize) -> Option<EpubLocation> {
+        let advance = u32::try_from(distance).ok()?;
+        let cfi = match &start.cfi {
+            EpubCfi::Point(path) => {
+                let mut path: CfiPath = path.clone();
+                match &mut path.offset {
+                    Some(Offset::Character { utf16_offset, .. }) => {
+                        *utf16_offset = utf16_offset.checked_add(advance)?;
+                    }
+                    None => {
+                        path.offset = Some(Offset::Character {
+                            utf16_offset: advance,
+                            text_assertion: None,
+                        });
+                    }
+                }
+                EpubCfi::Point(path)
+            }
+            EpubCfi::Range(_) => return None,
+        };
         Some(EpubLocation {
-            utf16_offset: start.utf16_offset.checked_add(distance)?,
-            ..start.clone()
+            document_utf16_offset: start.document_utf16_offset.checked_add(distance)?,
+            cfi,
         })
     }
 }

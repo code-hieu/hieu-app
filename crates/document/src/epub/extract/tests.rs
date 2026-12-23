@@ -17,7 +17,7 @@ fn single_chapter(body: &str) -> (String, SourceMap<EpubDocument>) {
         offset: None,
     };
     extracted
-        .push_body(0, &empty_prefix, document.root_element())
+        .push_body(&empty_prefix, document.root_element())
         .unwrap();
     extracted.finish()
 }

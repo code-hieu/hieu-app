@@ -3,15 +3,29 @@ use proptest::prelude::*;
 use crate::{LanguageTag, txt::TxtDocument};
 
 use super::archive::tests::{book, book_with_metadata, spine_order_book};
-use super::{Document, EpubDocument, EpubLocation, TextNodeId, TextOffset, XHTML_NS};
+use super::cfi::{CfiPath, EpubCfi, Offset, Step};
+use super::{Document, EpubDocument, EpubLocation, TextOffset, XHTML_NS};
 
-/// Builds an expected source location from zero-based spine and text-node
-/// indices and a UTF-16 offset within the node.
+/// Builds a synthetic source location for tests that do not depend on the
+/// extracted CFI structure.
 pub(crate) fn location(spine_index: usize, node: usize, utf16_offset: usize) -> EpubLocation {
+    const NODE_STRIDE: usize = 1_000_000;
     EpubLocation {
-        spine_index,
-        text_node_id: TextNodeId(node),
-        utf16_offset,
+        document_utf16_offset: node * NODE_STRIDE + utf16_offset,
+        cfi: EpubCfi::Point(CfiPath {
+            package_steps: vec![Step {
+                index: 2 * (spine_index + 1) as u32,
+                id_assertion: None,
+            }],
+            content_steps: vec![Step {
+                index: 2 * node as u32 + 1,
+                id_assertion: None,
+            }],
+            offset: Some(Offset::Character {
+                utf16_offset: utf16_offset as u32,
+                text_assertion: None,
+            }),
+        }),
     }
 }
 
