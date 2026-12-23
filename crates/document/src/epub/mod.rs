@@ -11,6 +11,7 @@ use archive::Archive;
 use extract::ExtractedText;
 
 mod archive;
+mod cfi;
 mod extract;
 
 #[cfg(test)]
