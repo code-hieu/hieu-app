@@ -331,3 +331,41 @@ proptest! {
         }
     }
 }
+
+proptest! {
+    #[test]
+    fn canonical_resolved_cfis_are_idempotent(
+        first in doc_text(),
+        nodes in proptest::collection::vec(doc_node(), 0..=5),
+    ) {
+        let mut body = first;
+        render_nodes(&nodes, &mut body);
+        let document = document_from_body(&body);
+        let extracted = document.extract().unwrap();
+        let piece = extracted.piece(PieceId::new(0)).unwrap();
+        let map = piece.source_map();
+        let text = piece.text();
+        let mut resolver = document.resolver().unwrap();
+
+        for byte in text
+            .char_indices()
+            .map(|(offset, _)| offset)
+            .chain([text.len()])
+        {
+            let (before, after) = map.get_source_locations(TextOffset(byte as u64));
+            for location in [before, after].into_iter().flatten() {
+                let generated = EpubCfi::parse(&location.cfi.to_string()).unwrap();
+                let ResolvedEpubCfi::Point(resolved) = resolver.resolve(&generated).unwrap()
+                else {
+                    panic!("expected a point");
+                };
+                let canonical = EpubCfi::parse(&resolved.cfi.to_string()).unwrap();
+                let resolved_again = resolver.resolve(&canonical).unwrap();
+                prop_assert_eq!(
+                    resolved_again,
+                    ResolvedEpubCfi::Point(resolved)
+                );
+            }
+        }
+    }
+}
