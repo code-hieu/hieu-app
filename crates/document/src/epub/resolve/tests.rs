@@ -809,3 +809,24 @@ fn cfi_anchor_cache_reuses_resource_load_failures() {
     assert!(matches!(first.as_ref(), CfiResolveError::Epub(_)));
     assert!(std::sync::Arc::ptr_eq(&first, &second));
 }
+
+#[test]
+fn cached_point_and_range_results_match_direct_resolution() {
+    let document = single_body(r#"<p id="p">alpha</p>"#);
+    let first = EpubCfi::parse("epubcfi(/6/2!/2/2[p]/1:1)").unwrap();
+    let lazy = EpubCfi::parse("epubcfi(/6/2!/2/2[p]/1:4)").unwrap();
+    let range = EpubCfi::parse("epubcfi(/6/2!/2/2[p]/1,:1,:4)").unwrap();
+    let expected_first = document.resolve_cfi(&first).unwrap();
+    let expected_lazy = document.resolve_cfi(&lazy).unwrap();
+    let expected_range = document.resolve_cfi(&range).unwrap();
+    let mut cache = document.cfi_cache().unwrap();
+
+    cache.preload([range.clone(), first.clone()]).unwrap();
+
+    assert_eq!(cache.get(&first).unwrap(), &expected_first);
+    assert_eq!(cache.get(&lazy).unwrap(), &expected_lazy);
+    assert_eq!(cache.get(&range).unwrap(), &expected_range);
+    assert_eq!(cache.get(&lazy).unwrap(), &expected_lazy);
+    assert_eq!(cache.get(&first).unwrap(), &expected_first);
+    assert_eq!(cache.get(&range).unwrap(), &expected_range);
+}
