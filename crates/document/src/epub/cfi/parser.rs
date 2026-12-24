@@ -303,7 +303,14 @@ impl<'a> Parser<'a> {
 
     fn parse_step(&mut self) -> Result<(Step, bool), CfiParseError> {
         self.expect('/', "expected step slash")?;
+        let position = self.position;
         let index = self.parse_u32("expected step integer")?;
+        if index == 0 {
+            return Err(CfiParseError::Invalid {
+                position,
+                reason: "CFI step index must be positive",
+            });
+        }
         let (id_assertion, side_bias) = if self.peek() == Some('[') {
             let bracket = self.parse_bracket()?;
             let side_bias = detect_side_bias(&bracket.parameters)?;

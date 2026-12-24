@@ -617,3 +617,23 @@ fn assertion_parameter_errors_report_the_offending_source_position() {
         );
     }
 }
+
+#[test]
+fn rejects_zero_step_indices() {
+    for input in [
+        "epubcfi(/0/2)",
+        "epubcfi(/6/0!/2/1:0)",
+        "epubcfi(/6/2!/0/1:0)",
+        "epubcfi(/6/2!/2/1,/0:0,/1:1)",
+    ] {
+        let position = input.find("/0").unwrap() + 1;
+        assert_eq!(
+            EpubCfi::parse(input),
+            Err(CfiParseError::Invalid {
+                position,
+                reason: "CFI step index must be positive",
+            }),
+            "input: {input}"
+        );
+    }
+}
