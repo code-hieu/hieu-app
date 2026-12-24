@@ -590,3 +590,30 @@ proptest! {
         }
     }
 }
+
+#[test]
+fn assertion_parameter_errors_report_the_offending_source_position() {
+    for (input, needle, reason) in [
+        ("epubcfi(/6/4!/4[para;s=x])", "x", "invalid side bias"),
+        (
+            "epubcfi(/6/4!/4[para;missing])",
+            "missing",
+            "assertion parameter without '='",
+        ),
+        (
+            "epubcfi(/6/4!/4[para;=a])",
+            "=a",
+            "empty assertion parameter name",
+        ),
+        ("epubcfi(/6/4!/4[para;ok=1;s=z])", "z", "invalid side bias"),
+    ] {
+        assert_eq!(
+            EpubCfi::parse(input),
+            Err(CfiParseError::Invalid {
+                position: input.find(needle).unwrap(),
+                reason,
+            }),
+            "input: {input}"
+        );
+    }
+}

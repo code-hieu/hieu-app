@@ -32,7 +32,13 @@ impl std::error::Error for CfiParseError {}
 
 struct ParsedBracket {
     values: Vec<String>,
-    parameters: Vec<String>,
+    parameters: Vec<ParsedParameter>,
+}
+
+struct ParsedParameter {
+    text: String,
+    position: usize,
+    value_position: Option<usize>,
 }
 
 struct ParsedPath {
@@ -383,6 +389,9 @@ impl<'a> Parser<'a> {
         let mut parameters = Vec::new();
         let mut in_parameters = false;
         let mut parameter = String::new();
+        let mut parameter_position = None;
+        let mut value_position = None;
+        let mut saw_equals = false;
 
         loop {
             let position = self.position;
@@ -401,6 +410,10 @@ impl<'a> Parser<'a> {
                         });
                     }
                     if in_parameters {
+                        parameter_position.get_or_insert(position);
+                        if saw_equals && value_position.is_none() {
+                            value_position = Some(position);
+                        }
                         parameter.push(escaped);
                     } else {
                         values
@@ -417,7 +430,13 @@ impl<'a> Parser<'a> {
                                 reason: "empty assertion parameter",
                             });
                         }
-                        parameters.push(parameter);
+                        parameters.push(ParsedParameter {
+                            text: std::mem::take(&mut parameter),
+                            position: parameter_position
+                                .take()
+                                .expect("nonempty parameter has a position"),
+                            value_position,
+                        });
                     }
                     break;
                 }
@@ -428,13 +447,26 @@ impl<'a> Parser<'a> {
                         if parameter.is_empty() {
                             return self.invalid("empty assertion parameter");
                         }
-                        parameters.push(std::mem::take(&mut parameter));
+                        parameters.push(ParsedParameter {
+                            text: std::mem::take(&mut parameter),
+                            position: parameter_position
+                                .take()
+                                .expect("nonempty parameter has a position"),
+                            value_position,
+                        });
+                        parameter_position = None;
+                        value_position = None;
+                        saw_equals = false;
                     } else {
                         in_parameters = true;
                     }
                 }
                 ',' => {
                     if in_parameters {
+                        parameter_position.get_or_insert(position);
+                        if saw_equals && value_position.is_none() {
+                            value_position = Some(position);
+                        }
                         parameter.push(',');
                     } else {
                         values.push(String::new());
@@ -444,10 +476,22 @@ impl<'a> Parser<'a> {
                     if !in_parameters {
                         return self.invalid("unescaped '=' in assertion value");
                     }
+                    parameter_position.get_or_insert(position);
+                    if saw_equals {
+                        if value_position.is_none() {
+                            value_position = Some(position);
+                        }
+                    } else {
+                        saw_equals = true;
+                    }
                     parameter.push('=');
                 }
                 _ => {
                     if in_parameters {
+                        parameter_position.get_or_insert(position);
+                        if saw_equals && value_position.is_none() {
+                            value_position = Some(position);
+                        }
                         parameter.push(character);
                     } else {
                         values
@@ -462,25 +506,25 @@ impl<'a> Parser<'a> {
     }
 }
 
-fn detect_side_bias(parameters: &[String]) -> Result<bool, CfiParseError> {
+fn detect_side_bias(parameters: &[ParsedParameter]) -> Result<bool, CfiParseError> {
     let mut side_bias = false;
     for parameter in parameters {
-        let Some((name, value)) = parameter.split_once('=') else {
+        let Some((name, value)) = parameter.text.split_once('=') else {
             return Err(CfiParseError::Invalid {
-                position: 0,
+                position: parameter.position,
                 reason: "assertion parameter without '='",
             });
         };
         if name.is_empty() {
             return Err(CfiParseError::Invalid {
-                position: 0,
+                position: parameter.position,
                 reason: "empty assertion parameter name",
             });
         }
         if name == "s" {
             if value != "a" && value != "b" {
                 return Err(CfiParseError::Invalid {
-                    position: 0,
+                    position: parameter.value_position.unwrap_or(parameter.position),
                     reason: "invalid side bias",
                 });
             }
