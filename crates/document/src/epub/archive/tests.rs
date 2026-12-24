@@ -7,11 +7,7 @@ use zip::{CompressionMethod, ZipWriter, write::SimpleFileOptions};
 use super::super::cfi::{IdAssertion, Step};
 
 fn step(index: u32, id: Option<&str>) -> Step {
-    Step::new(
-        index,
-        id.map(|id| IdAssertion::new(id.to_owned()).unwrap()),
-    )
-    .unwrap()
+    Step::new(index, id.map(|id| IdAssertion::new(id.to_owned()).unwrap())).unwrap()
 }
 use crate::LanguageTag;
 

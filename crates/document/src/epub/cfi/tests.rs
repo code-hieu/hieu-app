@@ -706,3 +706,9 @@ fn rejects_steps_after_character_data_steps() {
     assert!(EpubCfi::parse("epubcfi(/6/4!/4/2/1,:0,:1)").is_ok());
     assert!(EpubCfi::parse("epubcfi(/6/4!/4/2,/1:0,/3:0)").is_ok());
 }
+
+#[test]
+fn construction_rejects_zero_step_indices() {
+    assert!(Step::new(0, None).is_err());
+    assert!(Step::new(1, None).is_ok());
+}

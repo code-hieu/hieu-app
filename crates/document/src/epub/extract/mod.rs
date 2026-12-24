@@ -372,7 +372,8 @@ fn location(cfi: &CfiPath, source_utf16_offset: usize) -> EpubLocation {
 
 /// Advances a text-node CFI's character offset by `utf16_len` units.
 fn advance_cfi_offset(cfi: &mut CfiPath, utf16_len: usize) {
-    let advance = u32::try_from(utf16_len).expect("EPUB entry size keeps UTF-16 offsets within u32");
+    let advance =
+        u32::try_from(utf16_len).expect("EPUB entry size keeps UTF-16 offsets within u32");
     cfi.advance_character_offset(advance)
         .expect("EPUB entry size keeps UTF-16 offsets within u32");
 }

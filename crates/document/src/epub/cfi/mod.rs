@@ -163,6 +163,9 @@ impl Step {
         index: u32,
         id_assertion: Option<IdAssertion>,
     ) -> Result<Self, CfiBuildError> {
+        if index == 0 {
+            return Err(CfiBuildError::new("CFI step index must be positive"));
+        }
         Ok(Self {
             index,
             id_assertion,

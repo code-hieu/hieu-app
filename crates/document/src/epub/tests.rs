@@ -495,15 +495,11 @@ fn location_ordering_is_consistent_with_equality_and_partial_ord() {
 
 fn generated_step() -> impl Strategy<Value = Step> {
     (
-        0u32..=16,
+        1u32..=16,
         proptest::option::of(proptest::sample::select(vec!["a", "z", "id-1", "chapter"])),
     )
         .prop_map(|(index, id)| {
-            Step::new(
-                index,
-                id.map(|id| IdAssertion::new(id.to_owned()).unwrap()),
-            )
-            .unwrap()
+            Step::new(index, id.map(|id| IdAssertion::new(id.to_owned()).unwrap())).unwrap()
         })
 }
 
