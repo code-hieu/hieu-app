@@ -1,0 +1,7 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc e41e2bdca53acf00114da0fc99aca058619bd69ee59fa813fe9188c7c94f1909 # shrinks to cfi = Point(CfiPath { package_steps: [Step { index: 881093915, id_assertion: None }, Step { index: 0, id_assertion: None }], content_steps: [], offset: None })

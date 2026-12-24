@@ -190,6 +190,7 @@ impl<'a> Parser<'a> {
         let mut offset = None;
         let mut in_content = false;
         let mut side_bias = false;
+        let mut last_step_odd = false;
 
         loop {
             match self.peek() {
@@ -197,8 +198,12 @@ impl<'a> Parser<'a> {
                     if offset.is_some() {
                         return self.invalid("step after character offset");
                     }
+                    if last_step_odd {
+                        return self.invalid("step after character-data step");
+                    }
                     let (step, has_side_bias) = self.parse_step()?;
                     side_bias |= has_side_bias;
+                    last_step_odd = step.index % 2 == 1;
                     if in_content {
                         content_steps.push(step);
                     } else {
@@ -217,6 +222,7 @@ impl<'a> Parser<'a> {
                     }
                     self.bump();
                     in_content = true;
+                    last_step_odd = false;
                 }
                 Some(':') => {
                     if offset.is_some() {
@@ -263,6 +269,11 @@ impl<'a> Parser<'a> {
         let mut steps = Vec::new();
         let mut offset = None;
         let mut side_bias = false;
+        let mut last_step_odd = parent
+            .content_steps
+            .last()
+            .or_else(|| parent.package_steps.last())
+            .is_some_and(|step| step.index % 2 == 1);
 
         loop {
             match self.peek() {
@@ -270,8 +281,12 @@ impl<'a> Parser<'a> {
                     if offset.is_some() {
                         return self.invalid("step after character offset");
                     }
+                    if last_step_odd {
+                        return self.invalid("step after character-data step");
+                    }
                     let (step, has_side_bias) = self.parse_step()?;
                     side_bias |= has_side_bias;
+                    last_step_odd = step.index % 2 == 1;
                     steps.push(step);
                 }
                 Some('!') => return self.unsupported("indirection inside range endpoint"),

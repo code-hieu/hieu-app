@@ -168,7 +168,7 @@ fn resolves_text_assertions_across_element_boundaries() {
 #[test]
 fn reports_missing_unaddressable_and_invalid_paths() {
     let document = single_body(r#"<p><span hidden="hidden">hidden</span>visible</p>"#);
-    let missing = EpubCfi::parse("epubcfi(/6/2!/2/2/9/1:0)").unwrap();
+    let missing = EpubCfi::parse("epubcfi(/6/2!/2/2/8/1:0)").unwrap();
     assert!(matches!(
         document.resolve_cfi(&missing),
         Err(CfiResolveError::ContentNotFound)
