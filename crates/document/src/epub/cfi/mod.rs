@@ -89,6 +89,11 @@ impl CfiPath {
     ) -> Result<Self, CfiBuildError> {
         validate_steps(&package_steps)?;
         validate_steps(&content_steps)?;
+        if offset.is_some() && !content_steps.last().is_some_and(|step| step.index % 2 == 1) {
+            return Err(CfiBuildError::new(
+                "character offset requires a character-data step",
+            ));
+        }
         Ok(Self {
             package_steps,
             content_steps,
@@ -127,6 +132,11 @@ impl CfiPath {
 impl LocalPath {
     pub(crate) fn new(steps: Vec<Step>, offset: Option<Offset>) -> Result<Self, CfiBuildError> {
         validate_steps(&steps)?;
+        if offset.is_some() && steps.last().is_some_and(|step| step.index % 2 == 0) {
+            return Err(CfiBuildError::new(
+                "character offset requires a character-data step",
+            ));
+        }
         Ok(Self { steps, offset })
     }
 
@@ -147,6 +157,20 @@ impl CfiRange {
     ) -> Result<Self, CfiBuildError> {
         if parent.ends_on_character_data() && (!start.steps.is_empty() || !end.steps.is_empty()) {
             return Err(CfiBuildError::new("step after character-data step"));
+        }
+        for local in [&start, &end] {
+            if local.offset.is_some()
+                && !local
+                    .steps
+                    .last()
+                    .or_else(|| parent.content_steps.last())
+                    .or_else(|| parent.package_steps.last())
+                    .is_some_and(|step| step.index % 2 == 1)
+            {
+                return Err(CfiBuildError::new(
+                    "character offset requires a character-data step",
+                ));
+            }
         }
         Ok(Self { parent, start, end })
     }

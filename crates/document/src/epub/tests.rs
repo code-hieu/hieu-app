@@ -344,10 +344,17 @@ fn test_step_with_id(index: u32, id: &str) -> Step {
 
 pub(crate) fn cfi_location(
     package_steps: Vec<Step>,
-    content_steps: Vec<Step>,
+    mut content_steps: Vec<Step>,
     utf16_offset: Option<u32>,
     source_utf16_offset: usize,
 ) -> EpubLocation {
+    if utf16_offset.is_some()
+        && !content_steps
+            .last()
+            .is_some_and(|step| step.index() % 2 == 1)
+    {
+        content_steps.push(test_step(1));
+    }
     EpubLocation {
         source_utf16_offset,
         cfi: EpubCfi::Point(

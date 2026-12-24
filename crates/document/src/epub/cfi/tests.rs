@@ -750,3 +750,28 @@ fn construction_rejects_steps_after_character_data_steps() {
     .unwrap();
     assert!(CfiRange::new(parent, start, end).is_ok());
 }
+
+#[test]
+fn construction_restricts_character_offsets_to_text_steps() {
+    let element = || Step::new(2, None).unwrap();
+    let text = || Step::new(1, None).unwrap();
+    let offset = || {
+        Some(Offset::Character {
+            utf16_offset: 0,
+            text_assertion: None,
+        })
+    };
+
+    assert!(CfiPath::new(vec![element()], vec![text()], offset()).is_ok());
+    assert!(CfiPath::new(vec![element()], vec![element()], offset()).is_err());
+    assert!(CfiPath::new(vec![element()], Vec::new(), offset()).is_err());
+    assert!(LocalPath::new(vec![element()], offset()).is_err());
+
+    let parent = CfiPath::new(vec![element()], vec![element()], None).unwrap();
+    let inherited = LocalPath::new(Vec::new(), offset()).unwrap();
+    assert!(CfiRange::new(parent, inherited.clone(), inherited).is_err());
+
+    let text_parent = CfiPath::new(vec![element()], vec![text()], None).unwrap();
+    let inherited_offset = LocalPath::new(Vec::new(), offset()).unwrap();
+    assert!(CfiRange::new(text_parent, inherited_offset.clone(), inherited_offset).is_ok());
+}
