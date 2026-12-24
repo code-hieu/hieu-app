@@ -343,11 +343,14 @@ fn test_step_with_id(index: u32, id: &str) -> Step {
 }
 
 pub(crate) fn cfi_location(
-    package_steps: Vec<Step>,
+    mut package_steps: Vec<Step>,
     mut content_steps: Vec<Step>,
     utf16_offset: Option<u32>,
     source_utf16_offset: usize,
 ) -> EpubLocation {
+    if package_steps.is_empty() {
+        package_steps.push(test_step(2));
+    }
     if utf16_offset.is_some()
         && !content_steps
             .last()

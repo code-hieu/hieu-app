@@ -87,6 +87,9 @@ impl CfiPath {
         content_steps: Vec<Step>,
         offset: Option<Offset>,
     ) -> Result<Self, CfiBuildError> {
+        if package_steps.is_empty() {
+            return Err(CfiBuildError::new("empty package path"));
+        }
         validate_steps(&package_steps)?;
         validate_steps(&content_steps)?;
         if offset.is_some() && !content_steps.last().is_some_and(|step| step.index % 2 == 1) {
@@ -155,6 +158,12 @@ impl CfiRange {
         start: LocalPath,
         end: LocalPath,
     ) -> Result<Self, CfiBuildError> {
+        if parent.offset.is_some() {
+            return Err(CfiBuildError::new("range parent cannot have an offset"));
+        }
+        if end.steps.is_empty() && end.offset.is_none() {
+            return Err(CfiBuildError::new("empty range end"));
+        }
         if parent.ends_on_character_data() && (!start.steps.is_empty() || !end.steps.is_empty()) {
             return Err(CfiBuildError::new("step after character-data step"));
         }

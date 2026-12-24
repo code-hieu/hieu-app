@@ -786,3 +786,24 @@ fn construction_rejects_empty_assertion_values() {
     assert_eq!(assertion.before(), None);
     assert_eq!(assertion.after(), Some("after"));
 }
+
+#[test]
+fn construction_enforces_path_and_range_shape() {
+    let element = || Step::new(2, None).unwrap();
+    let text = || Step::new(1, None).unwrap();
+    let offset = || Offset::Character {
+        utf16_offset: 0,
+        text_assertion: None,
+    };
+    assert!(CfiPath::new(Vec::new(), Vec::new(), None).is_err());
+
+    let parent = CfiPath::new(vec![element()], vec![text()], None).unwrap();
+    let empty = LocalPath::new(Vec::new(), None).unwrap();
+    let end = LocalPath::new(Vec::new(), Some(offset())).unwrap();
+    assert!(CfiRange::new(parent.clone(), empty.clone(), empty.clone()).is_err());
+    assert!(CfiRange::new(parent, empty, end).is_ok());
+
+    let offset_parent = CfiPath::new(vec![element()], vec![text()], Some(offset())).unwrap();
+    let end = LocalPath::new(Vec::new(), Some(offset())).unwrap();
+    assert!(CfiRange::new(offset_parent, end.clone(), end).is_err());
+}

@@ -5,12 +5,16 @@ use proptest::prelude::*;
 use super::super::cfi::{CfiPath, EpubCfi, Offset, Step};
 use super::{EpubDocument, EpubLocation, ExtractedText, SourceMap, TextOffset, XHTML_NS};
 
+fn test_package_steps() -> Vec<Step> {
+    vec![Step::new(2, None).unwrap()]
+}
+
 /// Wraps an XHTML fragment in a body and extracts it at spine index zero.
 fn single_chapter(body: &str) -> (String, SourceMap<EpubDocument>) {
     let xhtml = format!(r#"<body xmlns="{XHTML_NS}">{body}</body>"#);
     let document = roxmltree::Document::parse(&xhtml).unwrap();
     let mut extracted = ExtractedText::default();
-    let empty_prefix = CfiPath::new(Vec::new(), Vec::new(), None).unwrap();
+    let empty_prefix = CfiPath::new(test_package_steps(), Vec::new(), None).unwrap();
     extracted
         .push_body(&empty_prefix, document.root_element())
         .unwrap();
@@ -26,7 +30,7 @@ fn location_with_steps(
         source_utf16_offset,
         cfi: EpubCfi::Point(
             CfiPath::new(
-                Vec::new(),
+                test_package_steps(),
                 steps
                     .iter()
                     .map(|&index| Step::new(index, None).unwrap())
@@ -477,7 +481,7 @@ impl ExpectedBuilder {
                         source_utf16_offset: self.source_utf16_offset,
                         cfi: EpubCfi::Point(
                             CfiPath::new(
-                                Vec::new(),
+                                test_package_steps(),
                                 steps.clone(),
                                 Some(Offset::Character {
                                     utf16_offset: start_utf16,
@@ -491,7 +495,7 @@ impl ExpectedBuilder {
                         source_utf16_offset: self.source_utf16_offset + utf16_len,
                         cfi: EpubCfi::Point(
                             CfiPath::new(
-                                Vec::new(),
+                                test_package_steps(),
                                 steps,
                                 Some(Offset::Character {
                                     utf16_offset: end_utf16,
