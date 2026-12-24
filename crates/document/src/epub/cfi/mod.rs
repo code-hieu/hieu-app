@@ -216,6 +216,9 @@ impl Step {
 
 impl IdAssertion {
     pub(crate) fn new(id: String) -> Result<Self, CfiBuildError> {
+        if id.is_empty() {
+            return Err(CfiBuildError::new("empty ID assertion"));
+        }
         Ok(Self { id })
     }
 
@@ -229,6 +232,11 @@ impl TextAssertion {
         before: Option<String>,
         after: Option<String>,
     ) -> Result<Self, CfiBuildError> {
+        let before = before.filter(|text| !text.is_empty());
+        let after = after.filter(|text| !text.is_empty());
+        if before.is_none() && after.is_none() {
+            return Err(CfiBuildError::new("empty text assertion"));
+        }
         Ok(Self { before, after })
     }
 

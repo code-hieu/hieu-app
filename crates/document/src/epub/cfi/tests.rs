@@ -775,3 +775,14 @@ fn construction_restricts_character_offsets_to_text_steps() {
     let inherited_offset = LocalPath::new(Vec::new(), offset()).unwrap();
     assert!(CfiRange::new(text_parent, inherited_offset.clone(), inherited_offset).is_ok());
 }
+
+#[test]
+fn construction_rejects_empty_assertion_values() {
+    assert!(IdAssertion::new(String::new()).is_err());
+    assert!(IdAssertion::new("chapter".to_owned()).is_ok());
+    assert!(TextAssertion::new(None, None).is_err());
+    assert!(TextAssertion::new(Some(String::new()), Some(String::new())).is_err());
+    let assertion = TextAssertion::new(Some(String::new()), Some("after".to_owned())).unwrap();
+    assert_eq!(assertion.before(), None);
+    assert_eq!(assertion.after(), Some("after"));
+}
