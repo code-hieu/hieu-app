@@ -350,7 +350,7 @@ fn optional_id_assertion() -> impl Strategy<Value = Option<IdAssertion>> {
 fn test_step_strategy() -> impl Strategy<Value = Step> {
     (any::<u32>(), optional_id_assertion()).prop_map(|(index, id_assertion)| Step {
         index,
-        id_assertion,
+        id_assertion: (index % 2 == 0).then_some(id_assertion).flatten(),
     })
 }
 
@@ -632,6 +632,26 @@ fn rejects_zero_step_indices() {
             Err(CfiParseError::Invalid {
                 position,
                 reason: "CFI step index must be positive",
+            }),
+            "input: {input}"
+        );
+    }
+}
+
+#[test]
+fn rejects_id_assertions_on_character_data_steps() {
+    for input in [
+        "epubcfi(/6/1[odd]!/2/1:0)",
+        "epubcfi(/6/2!/2/2/1[id]:0)",
+        "epubcfi(/6/2!/2/2/1[id;s=b]:0)",
+        "epubcfi(/6/2!/2/2/1,/1[id]:0,/2:0)",
+    ] {
+        let position = input.find('[').unwrap();
+        assert_eq!(
+            EpubCfi::parse(input),
+            Err(CfiParseError::Invalid {
+                position,
+                reason: "ID assertion on character-data step",
             }),
             "input: {input}"
         );

@@ -312,6 +312,7 @@ impl<'a> Parser<'a> {
             });
         }
         let (id_assertion, side_bias) = if self.peek() == Some('[') {
+            let assertion_position = self.position;
             let bracket = self.parse_bracket()?;
             let side_bias = detect_side_bias(&bracket.parameters)?;
             let id = match bracket.values.as_slice() {
@@ -320,6 +321,12 @@ impl<'a> Parser<'a> {
                 [value] if value.is_empty() => return self.invalid("empty step assertion"),
                 _ => return self.invalid("invalid step assertion"),
             };
+            if id.is_some() && index % 2 == 1 {
+                return Err(CfiParseError::Invalid {
+                    position: assertion_position,
+                    reason: "ID assertion on character-data step",
+                });
+            }
             (id, side_bias)
         } else {
             (None, false)
