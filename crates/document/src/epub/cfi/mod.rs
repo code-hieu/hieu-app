@@ -87,6 +87,8 @@ impl CfiPath {
         content_steps: Vec<Step>,
         offset: Option<Offset>,
     ) -> Result<Self, CfiBuildError> {
+        validate_steps(&package_steps)?;
+        validate_steps(&content_steps)?;
         Ok(Self {
             package_steps,
             content_steps,
@@ -124,6 +126,7 @@ impl CfiPath {
 
 impl LocalPath {
     pub(crate) fn new(steps: Vec<Step>, offset: Option<Offset>) -> Result<Self, CfiBuildError> {
+        validate_steps(&steps)?;
         Ok(Self { steps, offset })
     }
 
@@ -142,6 +145,9 @@ impl CfiRange {
         start: LocalPath,
         end: LocalPath,
     ) -> Result<Self, CfiBuildError> {
+        if parent.ends_on_character_data() && (!start.steps.is_empty() || !end.steps.is_empty()) {
+            return Err(CfiBuildError::new("step after character-data step"));
+        }
         Ok(Self { parent, start, end })
     }
 
@@ -209,6 +215,26 @@ impl TextAssertion {
     pub fn after(&self) -> Option<&str> {
         self.after.as_deref()
     }
+}
+
+impl CfiPath {
+    fn ends_on_character_data(&self) -> bool {
+        self.content_steps
+            .last()
+            .or_else(|| self.package_steps.last())
+            .is_some_and(|step| step.index % 2 == 1)
+    }
+}
+
+fn validate_steps(steps: &[Step]) -> Result<(), CfiBuildError> {
+    if steps
+        .iter()
+        .take(steps.len().saturating_sub(1))
+        .any(|step| step.index % 2 == 1)
+    {
+        return Err(CfiBuildError::new("step after character-data step"));
+    }
+    Ok(())
 }
 
 impl FromStr for EpubCfi {

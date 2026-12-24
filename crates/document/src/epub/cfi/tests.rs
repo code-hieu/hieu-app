@@ -720,3 +720,33 @@ fn construction_rejects_id_assertions_on_character_data_steps() {
     assert!(Step::new(3, Some(id())).is_err());
     assert!(Step::new(3, None).is_ok());
 }
+
+#[test]
+fn construction_rejects_steps_after_character_data_steps() {
+    let element = || Step::new(2, None).unwrap();
+    let text = || Step::new(1, None).unwrap();
+    assert!(CfiPath::new(vec![element()], vec![text()], None).is_ok());
+    assert!(CfiPath::new(vec![element()], vec![text(), element()], None).is_err());
+    assert!(LocalPath::new(vec![text(), element()], None).is_err());
+
+    let parent = CfiPath::new(vec![element()], vec![text()], None).unwrap();
+    let child = LocalPath::new(vec![element()], None).unwrap();
+    assert!(CfiRange::new(parent.clone(), child.clone(), child).is_err());
+    let start = LocalPath::new(
+        Vec::new(),
+        Some(Offset::Character {
+            utf16_offset: 0,
+            text_assertion: None,
+        }),
+    )
+    .unwrap();
+    let end = LocalPath::new(
+        Vec::new(),
+        Some(Offset::Character {
+            utf16_offset: 1,
+            text_assertion: None,
+        }),
+    )
+    .unwrap();
+    assert!(CfiRange::new(parent, start, end).is_ok());
+}

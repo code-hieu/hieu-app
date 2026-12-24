@@ -456,9 +456,9 @@ fn location_ordering_handles_prefixes_and_character_offsets() {
 #[test]
 fn location_ordering_step_indices_dominate_assertions() {
     let lower_step_with_higher_assertion =
-        cfi_location(vec![], vec![test_step_with_id(1, "z")], Some(0), 5);
+        cfi_location(vec![], vec![test_step_with_id(2, "z")], Some(0), 5);
     let higher_step_with_lower_assertion =
-        cfi_location(vec![], vec![test_step_with_id(2, "a")], Some(0), 5);
+        cfi_location(vec![], vec![test_step_with_id(4, "a")], Some(0), 5);
 
     assert!(lower_step_with_higher_assertion < higher_step_with_lower_assertion);
 }
@@ -495,11 +495,15 @@ fn location_ordering_is_consistent_with_equality_and_partial_ord() {
 
 fn generated_step() -> impl Strategy<Value = Step> {
     (
-        1u32..=16,
+        1u32..=8,
         proptest::option::of(proptest::sample::select(vec!["a", "z", "id-1", "chapter"])),
     )
         .prop_map(|(index, id)| {
-            Step::new(index, id.map(|id| IdAssertion::new(id.to_owned()).unwrap())).unwrap()
+            Step::new(
+                2 * index,
+                id.map(|id| IdAssertion::new(id.to_owned()).unwrap()),
+            )
+            .unwrap()
         })
 }
 
