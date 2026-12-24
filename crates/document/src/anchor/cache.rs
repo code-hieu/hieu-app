@@ -1,4 +1,13 @@
 //! Generic, document-local caching around an injected anchor resolver.
+//!
+//! - One cache belongs to one document and resolver; keys are canonical anchors.
+//! - `get` caches both successful values and per-anchor errors (as `Arc`).
+//! - `preload` deduplicates input, skips cached entries, and caches individual
+//!   failures without aborting the batch.
+//! - A `BatchError` means no per-anchor results were produced; cache contents
+//!   are unchanged.
+//! - The cache is derived, device-local state. It is not persisted or synced and
+//!   must be rebuilt when the document extraction or resolver version changes.
 
 use std::{collections::HashMap, hash::Hash, sync::Arc};
 

@@ -1,4 +1,24 @@
 //! Resolves EPUB CFI points and ranges against an immutable archive.
+//!
+//! # Resolution
+//! - Package steps match a generated spine itemref prefix, including IDs.
+//! - Content steps use the extractor's element/character-chunk numbering.
+//! - Character offsets are UTF-16 units local to the target piece.
+//! - Hidden and skipped content advances source offsets but cannot be targeted.
+//! - ID assertions are checked against steps; text assertions are checked against
+//!   normalized visible text around the point.
+//! - Resolved paths are rebuilt from the current document, with text assertions
+//!   removed from canonical locations.
+//!
+//! # Ranges
+//! Endpoints share the range parent, must resolve within one piece, and must be
+//! non-empty and ordered. Side bias and other unsupported CFI features are
+//! rejected during parsing.
+//!
+//! # State and errors
+//! A resolver reuses one package parse and lazily indexes each XHTML resource
+//! once. There is no relocation fallback: missing paths, mismatched assertions,
+//! and out-of-range offsets are per-anchor errors.
 
 use std::convert::Infallible;
 

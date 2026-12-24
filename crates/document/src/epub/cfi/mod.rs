@@ -1,3 +1,29 @@
+//! EPUB CFI types, canonical formatting, and parsing.
+//!
+//! # Supported syntax
+//! - Point CFIs and simple ranges with package-to-content indirection (`!`).
+//! - Even steps for child elements; odd steps for character-data chunks.
+//! - UTF-16 character offsets on character-data steps.
+//! - ID assertions on element steps and before/after text assertions on offsets.
+//! - Side bias (`s=a`/`s=b`) only on character offsets; point resolution ignores it.
+//! - Unknown assertion parameters are ignored.
+//!
+//! # Rejected syntax
+//! Temporal/spatial offsets, nested or endpoint indirection, zero steps, IDs on
+//! character-data steps, side bias on steps or ranges, character offsets on
+//! elements or package-only paths, steps after character data, malformed
+//! assertions, and empty paths or range ends.
+//!
+//! # Invariants
+//! Constructors enforce the structural rules above, so successfully constructed
+//! values format into CFIs that parse back to the same value. `Display` does not
+//! validate values; valid construction is the guarantee.
+//!
+//! CFI path ordering is not implemented here. [`EpubLocation`] ordering is
+//! piece-local and only valid for locations from the same extracted piece.
+//!
+//! [`EpubLocation`]: super::EpubLocation
+
 use std::{fmt, str::FromStr};
 
 use roxmltree::Node;
