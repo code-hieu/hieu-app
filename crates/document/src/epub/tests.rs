@@ -20,20 +20,17 @@ pub(crate) fn location(spine_index: usize, node: usize, utf16_offset: usize) -> 
     const NODE_STRIDE: usize = 1_000_000;
     EpubLocation {
         source_utf16_offset: node * NODE_STRIDE + utf16_offset,
-        cfi: EpubCfi::Point(CfiPath {
-            package_steps: vec![Step {
-                index: 2 * (spine_index + 1) as u32,
-                id_assertion: None,
-            }],
-            content_steps: vec![Step {
-                index: 2 * node as u32 + 1,
-                id_assertion: None,
-            }],
-            offset: Some(Offset::Character {
-                utf16_offset: utf16_offset as u32,
-                text_assertion: None,
-            }),
-        }),
+        cfi: EpubCfi::Point(
+            CfiPath::new(
+                vec![Step::new(2 * (spine_index + 1) as u32, None).unwrap()],
+                vec![Step::new(2 * node as u32 + 1, None).unwrap()],
+                Some(Offset::Character {
+                    utf16_offset: utf16_offset as u32,
+                    text_assertion: None,
+                }),
+            )
+            .unwrap(),
+        ),
     }
 }
 
@@ -338,17 +335,11 @@ proptest! {
 }
 
 pub(crate) fn test_step(index: u32) -> Step {
-    Step {
-        index,
-        id_assertion: None,
-    }
+    Step::new(index, None).unwrap()
 }
 
 fn test_step_with_id(index: u32, id: &str) -> Step {
-    Step {
-        index,
-        id_assertion: Some(IdAssertion { id: id.to_owned() }),
-    }
+    Step::new(index, Some(IdAssertion::new(id.to_owned()).unwrap())).unwrap()
 }
 
 pub(crate) fn cfi_location(
@@ -359,14 +350,17 @@ pub(crate) fn cfi_location(
 ) -> EpubLocation {
     EpubLocation {
         source_utf16_offset,
-        cfi: EpubCfi::Point(CfiPath {
-            package_steps,
-            content_steps,
-            offset: utf16_offset.map(|utf16_offset| Offset::Character {
-                utf16_offset,
-                text_assertion: None,
-            }),
-        }),
+        cfi: EpubCfi::Point(
+            CfiPath::new(
+                package_steps,
+                content_steps,
+                utf16_offset.map(|utf16_offset| Offset::Character {
+                    utf16_offset,
+                    text_assertion: None,
+                }),
+            )
+            .unwrap(),
+        ),
     }
 }
 
@@ -504,9 +498,12 @@ fn generated_step() -> impl Strategy<Value = Step> {
         0u32..=16,
         proptest::option::of(proptest::sample::select(vec!["a", "z", "id-1", "chapter"])),
     )
-        .prop_map(|(index, id)| Step {
-            index,
-            id_assertion: id.map(|id| IdAssertion { id: id.to_owned() }),
+        .prop_map(|(index, id)| {
+            Step::new(
+                index,
+                id.map(|id| IdAssertion::new(id.to_owned()).unwrap()),
+            )
+            .unwrap()
         })
 }
 

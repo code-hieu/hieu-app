@@ -104,8 +104,8 @@ impl ExtractedText {
     /// Walks the body in document order. Text in skipped subtrees still counts
     /// toward later text-node IDs.
     fn read_body(&mut self, body: Node<'_, '_>, base_cfi: &CfiPath) -> Result<(), EpubError> {
-        let package_steps = base_cfi.package_steps.clone();
-        let mut content_steps = base_cfi.content_steps.clone();
+        let package_steps = base_cfi.package_steps().to_vec();
+        let mut content_steps = base_cfi.content_steps().to_vec();
         let mut stack = vec![Visit::Enter {
             node: body,
             context: TextContext::default(),
@@ -143,15 +143,16 @@ impl ExtractedText {
                 if let Some(text) = node.text() {
                     let mut text_steps = content_steps.clone();
                     text_steps.push(chunk_step);
-                    let mut text_cfi = CfiPath {
-                        package_steps: package_steps.clone(),
-                        content_steps: text_steps,
-                        offset: Some(Offset::Character {
+                    let mut text_cfi = CfiPath::new(
+                        package_steps.clone(),
+                        text_steps,
+                        Some(Offset::Character {
                             utf16_offset: u32::try_from(utf16_offset)
                                 .expect("EPUB entry size keeps UTF-16 offsets within u32"),
                             text_assertion: None,
                         }),
-                    };
+                    )
+                    .expect("extracted text path is valid");
                     self.source_utf16_offset = self.read_text(
                         text,
                         &mut text_cfi,
@@ -371,13 +372,9 @@ fn location(cfi: &CfiPath, source_utf16_offset: usize) -> EpubLocation {
 
 /// Advances a text-node CFI's character offset by `utf16_len` units.
 fn advance_cfi_offset(cfi: &mut CfiPath, utf16_len: usize) {
-    if let Some(Offset::Character { utf16_offset, .. }) = &mut cfi.offset {
-        let advance =
-            u32::try_from(utf16_len).expect("EPUB entry size keeps UTF-16 offsets within u32");
-        *utf16_offset = utf16_offset
-            .checked_add(advance)
-            .expect("EPUB entry size keeps UTF-16 offsets within u32");
-    }
+    let advance = u32::try_from(utf16_len).expect("EPUB entry size keeps UTF-16 offsets within u32");
+    cfi.advance_character_offset(advance)
+        .expect("EPUB entry size keeps UTF-16 offsets within u32");
 }
 
 /// Matches HTML's ASCII whitespace; nonbreaking spaces are preserved.

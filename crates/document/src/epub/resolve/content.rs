@@ -70,12 +70,12 @@ impl ContentIndex {
     pub(super) fn resolve(
         &self,
         requested_steps: &[Step],
-        requested_offset: &Option<Offset>,
+        requested_offset: Option<&Offset>,
     ) -> Result<ResolvedContentPoint, CfiResolveError> {
         let Some((first, rest)) = requested_steps.split_first() else {
             return Err(CfiResolveError::NotContentPoint);
         };
-        if first.index != self.body_step.index {
+        if first.index() != self.body_step.index() {
             return Err(CfiResolveError::ContentNotFound);
         }
         self.check_assertion(&self.body_step, first)?;
@@ -89,7 +89,7 @@ impl ContentIndex {
                 .children
                 .iter()
                 .copied()
-                .find(|&index| self.nodes[index].step.index == requested.index)
+                .find(|&index| self.nodes[index].step.index() == requested.index())
             else {
                 return Err(CfiResolveError::ContentNotFound);
             };
@@ -140,10 +140,10 @@ impl ContentIndex {
     }
 
     fn check_assertion(&self, actual: &Step, requested: &Step) -> Result<(), CfiResolveError> {
-        let Some(assertion) = &requested.id_assertion else {
+        let Some(assertion) = requested.id_assertion() else {
             return Ok(());
         };
-        if actual.id_assertion.as_ref() == Some(assertion) {
+        if actual.id_assertion() == Some(assertion) {
             Ok(())
         } else {
             Err(CfiResolveError::IdAssertionMismatch)
@@ -170,13 +170,13 @@ impl ContentIndex {
         let before = normalize(&before);
         let after = normalize(&after);
 
-        if let Some(expected) = assertion.before.as_deref().filter(|text| !text.is_empty()) {
+        if let Some(expected) = assertion.before().filter(|text| !text.is_empty()) {
             let expected: Vec<u16> = expected.encode_utf16().collect();
             if !before.ends_with(&normalize(&expected)) {
                 return Err(CfiResolveError::TextAssertionMismatch);
             }
         }
-        if let Some(expected) = assertion.after.as_deref().filter(|text| !text.is_empty()) {
+        if let Some(expected) = assertion.after().filter(|text| !text.is_empty()) {
             let expected: Vec<u16> = expected.encode_utf16().collect();
             if !after.starts_with(&normalize(&expected)) {
                 return Err(CfiResolveError::TextAssertionMismatch);

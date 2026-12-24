@@ -93,11 +93,12 @@ impl<'a> Archive<'a> {
             .filter(|&(_, node)| has_tag(node, "itemref", OPF_NS))
             .map(|(index, node)| SpineItem {
                 idref: node.attribute("idref").map(str::to_owned),
-                package_cfi: CfiPath {
-                    package_steps: vec![spine_step.clone(), element_step(index, node)],
-                    content_steps: Vec::new(),
-                    offset: None,
-                },
+                package_cfi: CfiPath::new(
+                    vec![spine_step.clone(), element_step(index, node)],
+                    Vec::new(),
+                    None,
+                )
+                .expect("extracted package path is valid"),
             })
             .collect();
         let metadata = child(root, "metadata", OPF_NS);
@@ -141,20 +142,19 @@ impl<'a> Archive<'a> {
     /// Finds the spine occurrence selected by package steps.
     pub(super) fn find_spine(&self, steps: &[Step]) -> SpineLookup {
         for (index, item) in self.spine.iter().enumerate() {
-            let actual = &item.package_cfi.package_steps;
+            let actual = item.package_cfi.package_steps();
             if actual.len() != steps.len()
                 || !actual
                     .iter()
                     .zip(steps)
-                    .all(|(actual, requested)| actual.index == requested.index)
+                    .all(|(actual, requested)| actual.index() == requested.index())
             {
                 continue;
             }
             let asserted = actual.iter().zip(steps).all(|(actual, requested)| {
                 requested
-                    .id_assertion
-                    .as_ref()
-                    .is_none_or(|requested| actual.id_assertion.as_ref() == Some(requested))
+                    .id_assertion()
+                    .is_none_or(|requested| actual.id_assertion() == Some(requested))
             });
             return if asserted {
                 SpineLookup::Found(index)
@@ -212,11 +212,12 @@ impl<'a> Archive<'a> {
             let (body_index, body) = child_with_index(root, "body", XHTML_NS)
                 .ok_or_else(|| structure(&path, "missing XHTML body"))?;
             let body_step = element_step(body_index, body);
-            let base_cfi = CfiPath {
-                package_steps: item.package_cfi.package_steps.clone(),
-                content_steps: vec![body_step],
-                offset: None,
-            };
+            let base_cfi = CfiPath::new(
+                item.package_cfi.package_steps().to_vec(),
+                vec![body_step],
+                None,
+            )
+            .expect("extracted content path is valid");
             visit(spine_index, &base_cfi, body)?;
         }
         Ok(())

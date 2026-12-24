@@ -19,38 +19,38 @@ pub enum EpubCfi {
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct CfiPath {
     /// Steps resolving through the package document, ending at the spine step.
-    pub package_steps: Vec<Step>,
+    package_steps: Vec<Step>,
     /// Steps resolving inside the referenced content document after `!`.
-    pub content_steps: Vec<Step>,
-    pub offset: Option<Offset>,
+    content_steps: Vec<Step>,
+    offset: Option<Offset>,
 }
 
 /// A relative CFI path used as a range endpoint.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct LocalPath {
-    pub steps: Vec<Step>,
-    pub offset: Option<Offset>,
+    steps: Vec<Step>,
+    offset: Option<Offset>,
 }
 
 /// A CFI range expressed as a common parent path and relative endpoints.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct CfiRange {
-    pub parent: CfiPath,
-    pub start: LocalPath,
-    pub end: LocalPath,
+    parent: CfiPath,
+    start: LocalPath,
+    end: LocalPath,
 }
 
 /// A CFI assertion that an element step has a specific XML ID.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct IdAssertion {
-    pub id: String,
+    id: String,
 }
 
 /// A CFI assertion about the text immediately before and/or after a point.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct TextAssertion {
-    pub before: Option<String>,
-    pub after: Option<String>,
+    before: Option<String>,
+    after: Option<String>,
 }
 
 /// A terminal CFI offset.
@@ -65,8 +65,144 @@ pub enum Offset {
 /// One CFI path step selecting a child element or character-data chunk.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct Step {
-    pub index: u32,
-    pub id_assertion: Option<IdAssertion>,
+    index: u32,
+    id_assertion: Option<IdAssertion>,
+}
+
+/// Why a programmatically constructed CFI value is structurally invalid.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CfiBuildError {
+    reason: &'static str,
+}
+
+impl CfiBuildError {
+    pub(crate) const fn new(reason: &'static str) -> Self {
+        Self { reason }
+    }
+}
+
+impl CfiPath {
+    pub(crate) fn new(
+        package_steps: Vec<Step>,
+        content_steps: Vec<Step>,
+        offset: Option<Offset>,
+    ) -> Result<Self, CfiBuildError> {
+        Ok(Self {
+            package_steps,
+            content_steps,
+            offset,
+        })
+    }
+
+    pub fn package_steps(&self) -> &[Step] {
+        &self.package_steps
+    }
+
+    pub fn content_steps(&self) -> &[Step] {
+        &self.content_steps
+    }
+
+    pub fn offset(&self) -> Option<&Offset> {
+        self.offset.as_ref()
+    }
+
+    pub(crate) fn advance_character_offset(&mut self, distance: u32) -> Option<()> {
+        match &mut self.offset {
+            Some(Offset::Character { utf16_offset, .. }) => {
+                *utf16_offset = utf16_offset.checked_add(distance)?;
+            }
+            None => {
+                self.offset = Some(Offset::Character {
+                    utf16_offset: distance,
+                    text_assertion: None,
+                });
+            }
+        }
+        Some(())
+    }
+}
+
+impl LocalPath {
+    pub(crate) fn new(steps: Vec<Step>, offset: Option<Offset>) -> Result<Self, CfiBuildError> {
+        Ok(Self { steps, offset })
+    }
+
+    pub fn steps(&self) -> &[Step] {
+        &self.steps
+    }
+
+    pub fn offset(&self) -> Option<&Offset> {
+        self.offset.as_ref()
+    }
+}
+
+impl CfiRange {
+    pub(crate) fn new(
+        parent: CfiPath,
+        start: LocalPath,
+        end: LocalPath,
+    ) -> Result<Self, CfiBuildError> {
+        Ok(Self { parent, start, end })
+    }
+
+    pub fn parent(&self) -> &CfiPath {
+        &self.parent
+    }
+
+    pub fn start(&self) -> &LocalPath {
+        &self.start
+    }
+
+    pub fn end(&self) -> &LocalPath {
+        &self.end
+    }
+}
+
+impl Step {
+    pub(crate) fn new(
+        index: u32,
+        id_assertion: Option<IdAssertion>,
+    ) -> Result<Self, CfiBuildError> {
+        Ok(Self {
+            index,
+            id_assertion,
+        })
+    }
+
+    pub fn index(&self) -> u32 {
+        self.index
+    }
+
+    pub fn id_assertion(&self) -> Option<&IdAssertion> {
+        self.id_assertion.as_ref()
+    }
+}
+
+impl IdAssertion {
+    pub(crate) fn new(id: String) -> Result<Self, CfiBuildError> {
+        Ok(Self { id })
+    }
+
+    pub fn id(&self) -> &str {
+        &self.id
+    }
+}
+
+impl TextAssertion {
+    pub(crate) fn new(
+        before: Option<String>,
+        after: Option<String>,
+    ) -> Result<Self, CfiBuildError> {
+        Ok(Self { before, after })
+    }
+
+    pub fn before(&self) -> Option<&str> {
+        self.before.as_deref()
+    }
+
+    pub fn after(&self) -> Option<&str> {
+        self.after.as_deref()
+    }
 }
 
 impl FromStr for EpubCfi {

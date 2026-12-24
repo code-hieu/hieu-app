@@ -41,10 +41,10 @@ impl EpubLocation {
     pub(super) fn same_source_piece(&self, other: &Self) -> bool {
         match (&self.cfi, &other.cfi) {
             (EpubCfi::Point(left), EpubCfi::Point(right)) => {
-                left.package_steps == right.package_steps
+                left.package_steps() == right.package_steps()
             }
             (EpubCfi::Range(left), EpubCfi::Range(right)) => {
-                left.parent.package_steps == right.parent.package_steps
+                left.parent().package_steps() == right.parent().package_steps()
             }
             _ => false,
         }
@@ -88,31 +88,33 @@ impl PartialOrd for EpubLocation {
 fn compare_cfi(left: &EpubCfi, right: &EpubCfi) -> Ordering {
     match (left, right) {
         (EpubCfi::Point(left), EpubCfi::Point(right)) => compare_path(left, right),
-        (EpubCfi::Range(left), EpubCfi::Range(right)) => compare_path(&left.parent, &right.parent)
-            .then_with(|| compare_local_path(&left.start, &right.start))
-            .then_with(|| compare_local_path(&left.end, &right.end)),
+        (EpubCfi::Range(left), EpubCfi::Range(right)) => {
+            compare_path(left.parent(), right.parent())
+                .then_with(|| compare_local_path(left.start(), right.start()))
+                .then_with(|| compare_local_path(left.end(), right.end()))
+        }
         (EpubCfi::Point(_), EpubCfi::Range(_)) => Ordering::Less,
         (EpubCfi::Range(_), EpubCfi::Point(_)) => Ordering::Greater,
     }
 }
 
 fn compare_path(left: &CfiPath, right: &CfiPath) -> Ordering {
-    compare_steps(&left.package_steps, &right.package_steps)
-        .then_with(|| compare_steps(&left.content_steps, &right.content_steps))
-        .then_with(|| compare_offset(&left.offset, &right.offset))
+    compare_steps(left.package_steps(), right.package_steps())
+        .then_with(|| compare_steps(left.content_steps(), right.content_steps()))
+        .then_with(|| compare_offset(left.offset(), right.offset()))
 }
 
 fn compare_local_path(left: &cfi::LocalPath, right: &cfi::LocalPath) -> Ordering {
-    compare_steps(&left.steps, &right.steps)
-        .then_with(|| compare_offset(&left.offset, &right.offset))
+    compare_steps(left.steps(), right.steps())
+        .then_with(|| compare_offset(left.offset(), right.offset()))
 }
 
 fn compare_steps(left: &[cfi::Step], right: &[cfi::Step]) -> Ordering {
     for (left, right) in left.iter().zip(right) {
         let ordering = left
-            .index
-            .cmp(&right.index)
-            .then_with(|| compare_id_assertion(&left.id_assertion, &right.id_assertion));
+            .index()
+            .cmp(&right.index())
+            .then_with(|| compare_id_assertion(left.id_assertion(), right.id_assertion()));
         if ordering != Ordering::Equal {
             return ordering;
         }
@@ -121,18 +123,18 @@ fn compare_steps(left: &[cfi::Step], right: &[cfi::Step]) -> Ordering {
 }
 
 fn compare_id_assertion(
-    left: &Option<cfi::IdAssertion>,
-    right: &Option<cfi::IdAssertion>,
+    left: Option<&cfi::IdAssertion>,
+    right: Option<&cfi::IdAssertion>,
 ) -> Ordering {
     match (left, right) {
         (None, None) => Ordering::Equal,
         (None, Some(_)) => Ordering::Less,
         (Some(_), None) => Ordering::Greater,
-        (Some(left), Some(right)) => left.id.cmp(&right.id),
+        (Some(left), Some(right)) => left.id().cmp(right.id()),
     }
 }
 
-fn compare_offset(left: &Option<cfi::Offset>, right: &Option<cfi::Offset>) -> Ordering {
+fn compare_offset(left: Option<&cfi::Offset>, right: Option<&cfi::Offset>) -> Ordering {
     match (left, right) {
         (None, None) => Ordering::Equal,
         (None, Some(_)) => Ordering::Less,
@@ -160,12 +162,12 @@ fn compare_text_assertion(
         (None, None) => Ordering::Equal,
         (None, Some(_)) => Ordering::Less,
         (Some(_), None) => Ordering::Greater,
-        (Some(left), Some(right)) => compare_optional_string(&left.before, &right.before)
-            .then_with(|| compare_optional_string(&left.after, &right.after)),
+        (Some(left), Some(right)) => compare_optional_string(left.before(), right.before())
+            .then_with(|| compare_optional_string(left.after(), right.after())),
     }
 }
 
-fn compare_optional_string(left: &Option<String>, right: &Option<String>) -> Ordering {
+fn compare_optional_string(left: Option<&str>, right: Option<&str>) -> Ordering {
     match (left, right) {
         (None, None) => Ordering::Equal,
         (None, Some(_)) => Ordering::Less,
@@ -264,17 +266,7 @@ impl Document for EpubDocument {
         let cfi = match &start.cfi {
             EpubCfi::Point(path) => {
                 let mut path: CfiPath = path.clone();
-                match &mut path.offset {
-                    Some(Offset::Character { utf16_offset, .. }) => {
-                        *utf16_offset = utf16_offset.checked_add(advance)?;
-                    }
-                    None => {
-                        path.offset = Some(Offset::Character {
-                            utf16_offset: advance,
-                            text_assertion: None,
-                        });
-                    }
-                }
+                path.advance_character_offset(advance)?;
                 EpubCfi::Point(path)
             }
             EpubCfi::Range(_) => return None,

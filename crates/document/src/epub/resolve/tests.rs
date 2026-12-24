@@ -1,6 +1,6 @@
 use super::super::archive::tests::book;
 use super::super::cfi::{
-    CfiPath, CfiRange, EpubCfi, IdAssertion, LocalPath, Offset, TextAssertion,
+    CfiPath, CfiRange, EpubCfi, IdAssertion, LocalPath, Offset, Step, TextAssertion,
 };
 use super::{CfiResolveError, EpubDocument, EpubResolver, ResolvedEpubCfi};
 use crate::{Document, PieceId, TextOffset};
@@ -400,36 +400,58 @@ proptest! {
                 let EpubCfi::Point(path) = generated.clone() else {
                     panic!("expected a point");
                 };
-                let mut without_ids = path.clone();
-                for step in without_ids
-                    .package_steps
-                    .iter_mut()
-                    .chain(&mut without_ids.content_steps)
-                {
-                    step.id_assertion = None;
-                }
+                let without_ids = CfiPath::new(
+                    path.package_steps()
+                        .iter()
+                        .map(|step| Step::new(step.index(), None).unwrap())
+                        .collect(),
+                    path.content_steps()
+                        .iter()
+                        .map(|step| Step::new(step.index(), None).unwrap())
+                        .collect(),
+                    path.offset().cloned(),
+                )
+                .unwrap();
                 prop_assert_eq!(
                     resolver.resolve(&EpubCfi::Point(without_ids)).unwrap(),
                     ResolvedEpubCfi::Point(Box::new(location.clone()))
                 );
 
-                let mut wrong_id = path.clone();
-                wrong_id.content_steps[0].id_assertion =
-                    Some(IdAssertion { id: "missing-id".to_owned() });
+                let mut content_steps = path.content_steps().to_vec();
+                content_steps[0] = Step::new(
+                    content_steps[0].index(),
+                    Some(IdAssertion::new("missing-id".to_owned()).unwrap()),
+                )
+                .unwrap();
+                let wrong_id = CfiPath::new(
+                    path.package_steps().to_vec(),
+                    content_steps,
+                    path.offset().cloned(),
+                )
+                .unwrap();
                 prop_assert!(matches!(
                     resolver.resolve(&EpubCfi::Point(wrong_id)),
                     Err(CfiResolveError::IdAssertionMismatch)
                 ));
 
-                let mut wrong_text = path;
-                let Some(Offset::Character { text_assertion, .. }) = &mut wrong_text.offset
-                else {
+                let Some(Offset::Character { utf16_offset, .. }) = path.offset() else {
                     continue;
                 };
-                *text_assertion = Some(TextAssertion {
-                    before: Some("\u{10ffff}not-in-document".to_owned()),
-                    after: None,
-                });
+                let wrong_text = CfiPath::new(
+                    path.package_steps().to_vec(),
+                    path.content_steps().to_vec(),
+                    Some(Offset::Character {
+                        utf16_offset: *utf16_offset,
+                        text_assertion: Some(
+                            TextAssertion::new(
+                                Some("\u{10ffff}not-in-document".to_owned()),
+                                None,
+                            )
+                            .unwrap(),
+                        ),
+                    }),
+                )
+                .unwrap();
                 prop_assert!(matches!(
                     resolver.resolve(&EpubCfi::Point(wrong_text)),
                     Err(CfiResolveError::TextAssertionMismatch)
@@ -483,18 +505,27 @@ proptest! {
                 else {
                     panic!("expected a point");
                 };
-                path.offset = None;
+                let path = CfiPath::new(
+                    path.package_steps().to_vec(),
+                    path.content_steps().to_vec(),
+                    None,
+                )
+                .unwrap();
                 if !seen_chunks.insert(EpubCfi::Point(path.clone()).to_string()) {
                     continue;
                 }
 
                 let mut base_offset = None;
                 for utf16_offset in 0u32..=10_000 {
-                    let mut point = path.clone();
-                    point.offset = Some(Offset::Character {
-                        utf16_offset,
-                        text_assertion: None,
-                    });
+                    let point = CfiPath::new(
+                        path.package_steps().to_vec(),
+                        path.content_steps().to_vec(),
+                        Some(Offset::Character {
+                            utf16_offset,
+                            text_assertion: None,
+                        }),
+                    )
+                    .unwrap();
                     match resolver.resolve(&EpubCfi::Point(point)) {
                         Ok(ResolvedEpubCfi::Point(resolved)) => {
                             let base = *base_offset.get_or_insert(resolved.source_utf16_offset);
@@ -524,28 +555,30 @@ proptest! {
 }
 
 fn range_between(start: &CfiPath, end: &CfiPath) -> CfiRange {
-    assert_eq!(start.package_steps, end.package_steps);
+    assert_eq!(start.package_steps(), end.package_steps());
     let common = start
-        .content_steps
+        .content_steps()
         .iter()
-        .zip(&end.content_steps)
+        .zip(end.content_steps())
         .take_while(|(left, right)| left == right)
         .count();
-    CfiRange {
-        parent: CfiPath {
-            package_steps: start.package_steps.clone(),
-            content_steps: start.content_steps[..common].to_vec(),
-            offset: None,
-        },
-        start: LocalPath {
-            steps: start.content_steps[common..].to_vec(),
-            offset: start.offset.clone(),
-        },
-        end: LocalPath {
-            steps: end.content_steps[common..].to_vec(),
-            offset: end.offset.clone(),
-        },
-    }
+    let parent = CfiPath::new(
+        start.package_steps().to_vec(),
+        start.content_steps()[..common].to_vec(),
+        None,
+    )
+    .unwrap();
+    let start = LocalPath::new(
+        start.content_steps()[common..].to_vec(),
+        start.offset().cloned(),
+    )
+    .unwrap();
+    let end = LocalPath::new(
+        end.content_steps()[common..].to_vec(),
+        end.offset().cloned(),
+    )
+    .unwrap();
+    CfiRange::new(parent, start, end).unwrap()
 }
 
 proptest! {

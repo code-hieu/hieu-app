@@ -5,6 +5,14 @@ use proptest::prelude::*;
 use zip::{CompressionMethod, ZipWriter, write::SimpleFileOptions};
 
 use super::super::cfi::{IdAssertion, Step};
+
+fn step(index: u32, id: Option<&str>) -> Step {
+    Step::new(
+        index,
+        id.map(|id| IdAssertion::new(id.to_owned()).unwrap()),
+    )
+    .unwrap()
+}
 use crate::LanguageTag;
 
 use super::{Archive, EpubError};
@@ -129,9 +137,9 @@ fn builds_cfi_prefixes_for_package_and_xhtml_root_paths() {
         .for_each_xhtml_body(|index, prefix, _body| {
             prefixes.push((
                 index,
-                prefix.package_steps.clone(),
-                prefix.content_steps.clone(),
-                prefix.offset.is_none(),
+                prefix.package_steps().to_vec(),
+                prefix.content_steps().to_vec(),
+                prefix.offset().is_none(),
             ));
             Ok(())
         })
@@ -142,24 +150,8 @@ fn builds_cfi_prefixes_for_package_and_xhtml_root_paths() {
         prefixes[0],
         (
             0,
-            vec![
-                Step {
-                    index: 6,
-                    id_assertion: None,
-                },
-                Step {
-                    index: 2,
-                    id_assertion: Some(IdAssertion {
-                        id: "first-ref".to_owned(),
-                    }),
-                },
-            ],
-            vec![Step {
-                index: 4,
-                id_assertion: Some(IdAssertion {
-                    id: "body01".to_owned(),
-                }),
-            }],
+            vec![step(6, None), step(2, Some("first-ref"))],
+            vec![step(4, Some("body01"))],
             true,
         )
     );
@@ -167,20 +159,8 @@ fn builds_cfi_prefixes_for_package_and_xhtml_root_paths() {
         prefixes[1],
         (
             1,
-            vec![
-                Step {
-                    index: 6,
-                    id_assertion: None,
-                },
-                Step {
-                    index: 4,
-                    id_assertion: None,
-                },
-            ],
-            vec![Step {
-                index: 2,
-                id_assertion: None,
-            }],
+            vec![step(6, None), step(4, None)],
+            vec![step(2, None)],
             true,
         )
     );

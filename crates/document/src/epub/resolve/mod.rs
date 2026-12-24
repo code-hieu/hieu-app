@@ -84,7 +84,7 @@ impl<'a> EpubResolver<'a> {
 
     /// Resolves a point CFI within one spine occurrence.
     pub fn resolve_point(&mut self, path: &CfiPath) -> Result<EpubLocation, CfiResolveError> {
-        let spine_index = match self.archive.find_spine(&path.package_steps) {
+        let spine_index = match self.archive.find_spine(path.package_steps()) {
             SpineLookup::Found(index) => index,
             SpineLookup::AssertionMismatch => return Err(CfiResolveError::IdAssertionMismatch),
             SpineLookup::NotFound => return Err(CfiResolveError::PackageNotFound),
@@ -93,22 +93,19 @@ impl<'a> EpubResolver<'a> {
         let content = self.contents[spine_index]
             .as_ref()
             .expect("content was loaded");
-        let point = content.resolve(&path.content_steps, &path.offset)?;
+        let point = content.resolve(path.content_steps(), path.offset())?;
         let package_steps = content.package_steps().to_vec();
         Ok(EpubLocation::from_path(
             point.source_utf16_offset,
-            CfiPath {
-                package_steps,
-                content_steps: point.content_steps,
-                offset: point.offset,
-            },
+            CfiPath::new(package_steps, point.content_steps, point.offset)
+                .expect("resolved path is valid"),
         ))
     }
 
     /// Resolves both endpoints of a range in one resource.
     pub fn resolve_range(&mut self, range: &CfiRange) -> Result<EpubRange, CfiResolveError> {
-        let start = extend_path(&range.parent, &range.start.steps, &range.start.offset);
-        let end = extend_path(&range.parent, &range.end.steps, &range.end.offset);
+        let start = extend_path(range.parent(), range.start());
+        let end = extend_path(range.parent(), range.end());
         let start = self.resolve_point(&start)?;
         let end = self.resolve_point(&end)?;
         if !start.same_source_piece(&end) {
@@ -132,20 +129,21 @@ impl<'a> EpubResolver<'a> {
         if !super::archive::has_tag(root, "html", XHTML_NS) {
             return Err(CfiResolveError::NotContentPoint);
         }
-        let content = ContentIndex::new(package_cfi.package_steps, root)?;
+        let content = ContentIndex::new(package_cfi.package_steps().to_vec(), root)?;
         self.contents[spine_index] = Some(content);
         Ok(())
     }
 }
 
-fn extend_path(parent: &CfiPath, steps: &[Step], offset: &Option<Offset>) -> CfiPath {
-    let mut content_steps = parent.content_steps.clone();
-    content_steps.extend_from_slice(steps);
-    CfiPath {
-        package_steps: parent.package_steps.clone(),
+fn extend_path(parent: &CfiPath, local: &super::cfi::LocalPath) -> CfiPath {
+    let mut content_steps = parent.content_steps().to_vec();
+    content_steps.extend_from_slice(local.steps());
+    CfiPath::new(
+        parent.package_steps().to_vec(),
         content_steps,
-        offset: offset.clone(),
-    }
+        local.offset().cloned(),
+    )
+    .expect("range endpoint path is valid")
 }
 
 /// Per-document cache keyed by CFI and resolving to source locations.

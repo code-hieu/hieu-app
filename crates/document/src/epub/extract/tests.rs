@@ -10,11 +10,7 @@ fn single_chapter(body: &str) -> (String, SourceMap<EpubDocument>) {
     let xhtml = format!(r#"<body xmlns="{XHTML_NS}">{body}</body>"#);
     let document = roxmltree::Document::parse(&xhtml).unwrap();
     let mut extracted = ExtractedText::default();
-    let empty_prefix = CfiPath {
-        package_steps: Vec::new(),
-        content_steps: Vec::new(),
-        offset: None,
-    };
+    let empty_prefix = CfiPath::new(Vec::new(), Vec::new(), None).unwrap();
     extracted
         .push_body(&empty_prefix, document.root_element())
         .unwrap();
@@ -28,20 +24,20 @@ fn location_with_steps(
 ) -> EpubLocation {
     EpubLocation {
         source_utf16_offset,
-        cfi: EpubCfi::Point(CfiPath {
-            package_steps: Vec::new(),
-            content_steps: steps
-                .iter()
-                .map(|&index| Step {
-                    index,
-                    id_assertion: None,
-                })
-                .collect(),
-            offset: Some(Offset::Character {
-                utf16_offset,
-                text_assertion: None,
-            }),
-        }),
+        cfi: EpubCfi::Point(
+            CfiPath::new(
+                Vec::new(),
+                steps
+                    .iter()
+                    .map(|&index| Step::new(index, None).unwrap())
+                    .collect(),
+                Some(Offset::Character {
+                    utf16_offset,
+                    text_assertion: None,
+                }),
+            )
+            .unwrap(),
+        ),
     }
 }
 
@@ -471,34 +467,39 @@ impl ExpectedBuilder {
             match child {
                 TestNode::Text(text) => {
                     let mut steps = content_steps.to_vec();
-                    steps.push(Step {
-                        index: u32::try_from(2 * element_count + 1).unwrap(),
-                        id_assertion: None,
-                    });
+                    steps.push(
+                        Step::new(u32::try_from(2 * element_count + 1).unwrap(), None).unwrap(),
+                    );
                     let utf16_len = text.encode_utf16().count();
                     let start_utf16 = u32::try_from(chunk_utf16_offset).unwrap();
                     let end_utf16 = u32::try_from(chunk_utf16_offset + utf16_len).unwrap();
                     let start = EpubLocation {
                         source_utf16_offset: self.source_utf16_offset,
-                        cfi: EpubCfi::Point(CfiPath {
-                            package_steps: Vec::new(),
-                            content_steps: steps.clone(),
-                            offset: Some(Offset::Character {
-                                utf16_offset: start_utf16,
-                                text_assertion: None,
-                            }),
-                        }),
+                        cfi: EpubCfi::Point(
+                            CfiPath::new(
+                                Vec::new(),
+                                steps.clone(),
+                                Some(Offset::Character {
+                                    utf16_offset: start_utf16,
+                                    text_assertion: None,
+                                }),
+                            )
+                            .unwrap(),
+                        ),
                     };
                     let end = EpubLocation {
                         source_utf16_offset: self.source_utf16_offset + utf16_len,
-                        cfi: EpubCfi::Point(CfiPath {
-                            package_steps: Vec::new(),
-                            content_steps: steps,
-                            offset: Some(Offset::Character {
-                                utf16_offset: end_utf16,
-                                text_assertion: None,
-                            }),
-                        }),
+                        cfi: EpubCfi::Point(
+                            CfiPath::new(
+                                Vec::new(),
+                                steps,
+                                Some(Offset::Character {
+                                    utf16_offset: end_utf16,
+                                    text_assertion: None,
+                                }),
+                            )
+                            .unwrap(),
+                        ),
                     };
                     let text_start = self.plaintext.len();
                     self.plaintext.push_str(text);
@@ -516,11 +517,15 @@ impl ExpectedBuilder {
                 }
                 TestNode::Element { id, children, .. } => {
                     let mut steps = content_steps.to_vec();
-                    steps.push(Step {
-                        index: u32::try_from(2 * (element_count + 1)).unwrap(),
-                        id_assertion: id
-                            .map(|id| super::super::cfi::IdAssertion { id: id.to_owned() }),
-                    });
+                    steps.push(
+                        Step::new(
+                            u32::try_from(2 * (element_count + 1)).unwrap(),
+                            id.map(|id| {
+                                super::super::cfi::IdAssertion::new(id.to_owned()).unwrap()
+                            }),
+                        )
+                        .unwrap(),
+                    );
                     element_count += 1;
                     chunk_utf16_offset = 0;
                     self.visit_children(children, &steps);
