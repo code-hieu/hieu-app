@@ -314,7 +314,12 @@ impl<'a> Parser<'a> {
         let (id_assertion, side_bias) = if self.peek() == Some('[') {
             let assertion_position = self.position;
             let bracket = self.parse_bracket()?;
-            let side_bias = detect_side_bias(&bracket.parameters)?;
+            if let Some(position) = detect_side_bias(&bracket.parameters)? {
+                return Err(CfiParseError::Invalid {
+                    position,
+                    reason: "side bias requires a character offset",
+                });
+            }
             let id = match bracket.values.as_slice() {
                 [value] if !value.is_empty() => Some(IdAssertion { id: value.clone() }),
                 [value] if value.is_empty() && !bracket.parameters.is_empty() => None,
@@ -327,7 +332,7 @@ impl<'a> Parser<'a> {
                     reason: "ID assertion on character-data step",
                 });
             }
-            (id, side_bias)
+            (id, false)
         } else {
             (None, false)
         };
@@ -361,7 +366,7 @@ impl<'a> Parser<'a> {
         let utf16_offset = self.parse_u32("expected character offset integer")?;
         let (text_assertion, side_bias) = if self.peek() == Some('[') {
             let bracket = self.parse_bracket()?;
-            let side_bias = detect_side_bias(&bracket.parameters)?;
+            let side_bias = detect_side_bias(&bracket.parameters)?.is_some();
             let assertion = match bracket.values.as_slice() {
                 [value] if value.is_empty() && !bracket.parameters.is_empty() => None,
                 [value] if value.is_empty() => return self.invalid("empty text assertion"),
@@ -520,8 +525,8 @@ impl<'a> Parser<'a> {
     }
 }
 
-fn detect_side_bias(parameters: &[ParsedParameter]) -> Result<bool, CfiParseError> {
-    let mut side_bias = false;
+fn detect_side_bias(parameters: &[ParsedParameter]) -> Result<Option<usize>, CfiParseError> {
+    let mut side_bias = None;
     for parameter in parameters {
         let Some((name, value)) = parameter.text.split_once('=') else {
             return Err(CfiParseError::Invalid {
@@ -542,7 +547,7 @@ fn detect_side_bias(parameters: &[ParsedParameter]) -> Result<bool, CfiParseErro
                     reason: "invalid side bias",
                 });
             }
-            side_bias = true;
+            side_bias.get_or_insert(parameter.position);
         }
     }
     Ok(side_bias)

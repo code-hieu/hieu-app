@@ -643,7 +643,6 @@ fn rejects_id_assertions_on_character_data_steps() {
     for input in [
         "epubcfi(/6/1[odd]!/2/1:0)",
         "epubcfi(/6/2!/2/2/1[id]:0)",
-        "epubcfi(/6/2!/2/2/1[id;s=b]:0)",
         "epubcfi(/6/2!/2/2/1,/1[id]:0,/2:0)",
     ] {
         let position = input.find('[').unwrap();
@@ -656,4 +655,25 @@ fn rejects_id_assertions_on_character_data_steps() {
             "input: {input}"
         );
     }
+}
+
+#[test]
+fn rejects_side_bias_on_step_assertions() {
+    for input in [
+        "epubcfi(/6/4!/4[para;s=b])",
+        "epubcfi(/6/4!/4[;s=a])",
+        "epubcfi(/6/4!/4/2/1[;s=b])",
+    ] {
+        let position = input.find("s=").unwrap();
+        assert_eq!(
+            EpubCfi::parse(input),
+            Err(CfiParseError::Invalid {
+                position,
+                reason: "side bias requires a character offset",
+            }),
+            "input: {input}"
+        );
+    }
+
+    assert!(EpubCfi::parse("epubcfi(/6/4!/4/2/1:7[;s=b])").is_ok());
 }
