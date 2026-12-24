@@ -501,7 +501,7 @@ proptest! {
         {
             let (before, after) = map.get_source_locations(TextOffset(byte as u64));
             for location in [before, after].into_iter().flatten() {
-                let EpubCfi::Point(mut path) = EpubCfi::parse(&location.cfi.to_string()).unwrap()
+                let EpubCfi::Point(path) = EpubCfi::parse(&location.cfi.to_string()).unwrap()
                 else {
                     panic!("expected a point");
                 };

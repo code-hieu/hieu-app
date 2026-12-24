@@ -807,3 +807,70 @@ fn construction_enforces_path_and_range_shape() {
     let end = LocalPath::new(Vec::new(), Some(offset())).unwrap();
     assert!(CfiRange::new(offset_parent, end.clone(), end).is_err());
 }
+
+fn constructed_content_path() -> impl Strategy<Value = (Vec<Step>, Option<Offset>)> {
+    prop_oneof![
+        proptest::collection::vec(test_step_strategy(), 0..=3).prop_map(|steps| (steps, None)),
+        (
+            proptest::collection::vec(test_step_strategy(), 0..=2),
+            odd_step_strategy(),
+            character_offset(),
+        )
+            .prop_map(|(mut steps, last, offset)| {
+                steps.push(last);
+                (steps, Some(offset))
+            }),
+    ]
+}
+
+fn constructed_cfi_path() -> impl Strategy<Value = CfiPath> {
+    (
+        proptest::collection::vec(test_step_strategy(), 1..=3),
+        constructed_content_path(),
+    )
+        .prop_map(|(package_steps, (content_steps, offset))| {
+            CfiPath::new(package_steps, content_steps, offset).unwrap()
+        })
+}
+
+fn constructed_local_path() -> impl Strategy<Value = LocalPath> {
+    prop_oneof![
+        proptest::collection::vec(test_step_strategy(), 1..=3)
+            .prop_map(|steps| LocalPath::new(steps, None).unwrap()),
+        (
+            proptest::collection::vec(test_step_strategy(), 0..=2),
+            odd_step_strategy(),
+            character_offset(),
+        )
+            .prop_map(|(mut steps, last, offset)| {
+                steps.push(last);
+                LocalPath::new(steps, Some(offset)).unwrap()
+            }),
+    ]
+}
+
+fn constructed_cfi() -> impl Strategy<Value = EpubCfi> {
+    prop_oneof![
+        constructed_cfi_path().prop_map(EpubCfi::Point),
+        (
+            proptest::collection::vec(test_step_strategy(), 1..=3),
+            proptest::collection::vec(test_step_strategy(), 0..=3),
+            constructed_local_path(),
+            constructed_local_path(),
+        )
+            .prop_map(|(package_steps, content_steps, start, end)| {
+                let parent = CfiPath::new(package_steps, content_steps, None).unwrap();
+                EpubCfi::Range(CfiRange::new(parent, start, end).unwrap())
+            }),
+    ]
+}
+
+proptest! {
+    #[test]
+    fn constructed_cfis_format_to_parseable_values(cfi in constructed_cfi()) {
+        let text = cfi.to_string();
+        let parsed = EpubCfi::parse(&text).unwrap();
+        prop_assert_eq!(&parsed, &cfi);
+        prop_assert_eq!(parsed.to_string(), text);
+    }
+}
