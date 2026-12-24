@@ -712,3 +712,11 @@ fn construction_rejects_zero_step_indices() {
     assert!(Step::new(0, None).is_err());
     assert!(Step::new(1, None).is_ok());
 }
+
+#[test]
+fn construction_rejects_id_assertions_on_character_data_steps() {
+    let id = || IdAssertion::new("chapter".to_owned()).unwrap();
+    assert!(Step::new(4, Some(id())).is_ok());
+    assert!(Step::new(3, Some(id())).is_err());
+    assert!(Step::new(3, None).is_ok());
+}

@@ -166,6 +166,9 @@ impl Step {
         if index == 0 {
             return Err(CfiBuildError::new("CFI step index must be positive"));
         }
+        if id_assertion.is_some() && index % 2 == 1 {
+            return Err(CfiBuildError::new("ID assertion on character-data step"));
+        }
         Ok(Self {
             index,
             id_assertion,
