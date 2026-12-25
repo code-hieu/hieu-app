@@ -1,0 +1,22 @@
+use super::{EventCodecError, EventEnvelope, EventInteger, EventValue, encode_event_value};
+
+/// Encodes an event envelope as canonical CBOR body bytes.
+///
+/// The envelope is the fixed array:
+/// `[schema_version, event_type, actor_id, seq, lamport, payload]`.
+pub fn encode_event_body(envelope: &EventEnvelope) -> Result<Vec<u8>, EventCodecError> {
+    encode_event_value(&envelope_to_value(envelope))
+}
+
+fn envelope_to_value(envelope: &EventEnvelope) -> EventValue {
+    EventValue::Array(vec![
+        EventValue::Integer(EventInteger::from_u64(u64::from(
+            envelope.schema_version().get(),
+        ))),
+        EventValue::Text(envelope.event_type().as_str().to_owned()),
+        EventValue::Bytes(envelope.actor_id().as_uuid().into_bytes().to_vec()),
+        EventValue::Integer(EventInteger::from_u64(envelope.seq().get())),
+        EventValue::Integer(EventInteger::from_u64(envelope.lamport().get())),
+        envelope.payload().clone(),
+    ])
+}
