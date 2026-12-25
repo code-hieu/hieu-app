@@ -2,9 +2,9 @@ use super::{
     ActorSeq, DecodedEvent, EventCodecError, EventDecodeError, EventEnvelope, EventEnvelopeError,
     EventHash, EventHashError, EventInteger, EventKey, EventMap, EventMapError, EventPayload,
     EventType, EventTypeError, EventValue, LamportCounter, MAX_EVENT_TYPE_LEN,
-    MAX_EVENT_VALUE_BYTES, MAX_EVENT_VALUE_DEPTH, SchemaVersion, TypedDecodeError, decode_event,
-    decode_event_value, encode_event, encode_event_body, encode_event_value, hash_event_body,
-    verify_event_body,
+    MAX_EVENT_VALUE_BYTES, MAX_EVENT_VALUE_DEPTH, SchemaVersion, StoreMetadata, StoredEvent,
+    TypedDecodeError, decode_event, decode_event_value, encode_event, encode_event_body,
+    encode_event_value, hash_event_body, verify_event_body,
 };
 use proptest::prelude::*;
 
@@ -889,4 +889,41 @@ proptest! {
             }
         }
     }
+}
+
+#[test]
+fn store_metadata_tracks_local_sequence_lamport_and_forking() {
+    let actor = crate::ActorId::generate();
+    let initial = StoreMetadata::new(actor);
+    assert_eq!(initial.local_actor(), actor);
+    assert_eq!(initial.last_local_seq(), None);
+    assert_eq!(initial.lamport(), LamportCounter::zero());
+
+    let seq = ActorSeq::new(5).unwrap();
+    let lamport = LamportCounter::new(9);
+    let updated = initial
+        .after_local_event(seq, lamport)
+        .with_lamport(LamportCounter::new(11));
+    assert_eq!(updated.local_actor(), actor);
+    assert_eq!(updated.last_local_seq(), Some(seq));
+    assert_eq!(updated.lamport().get(), 11);
+
+    let forked_actor = crate::ActorId::generate();
+    let forked = updated.forked(forked_actor);
+    assert_eq!(forked.local_actor(), forked_actor);
+    assert_eq!(forked.last_local_seq(), None);
+    assert_eq!(forked.lamport().get(), 11);
+}
+
+#[test]
+fn stored_events_expose_identity_bytes_and_hash() {
+    let envelope = sample_event_envelope();
+    let body = vec![1, 2, 3];
+    let hash = EventHash::from_bytes([7; 32]);
+    let stored = StoredEvent::new(envelope.clone(), body.clone(), hash);
+
+    assert_eq!(stored.envelope(), &envelope);
+    assert_eq!(stored.body(), body.as_slice());
+    assert_eq!(stored.hash(), hash);
+    assert_eq!(stored.key(), envelope.event_key());
 }

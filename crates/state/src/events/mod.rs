@@ -13,6 +13,7 @@ mod hash;
 mod identity;
 mod kind;
 mod payload;
+mod store;
 mod value;
 
 pub use codec::{
@@ -29,6 +30,7 @@ pub use hash::{EventHashError, hash_event_body, verify_event_body};
 pub use identity::{EventHash, EventKey};
 pub use kind::{EventType, EventTypeError, MAX_EVENT_TYPE_LEN, SchemaVersion};
 pub use payload::{EventDescriptor, EventPayload, PayloadError};
+pub use store::{EventStorage, RemoteInsert, StoreMetadata, StoredEvent};
 pub use value::{EventInteger, EventMap, EventMapError, EventValue};
 
 #[cfg(test)]
