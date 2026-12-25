@@ -2,6 +2,7 @@
 
 mod codec;
 mod counters;
+mod envelope;
 mod identity;
 mod kind;
 mod value;
@@ -11,6 +12,7 @@ pub use codec::{
     encode_event_value,
 };
 pub use counters::{ActorSeq, LamportCounter};
+pub use envelope::{EventEnvelope, EventEnvelopeError};
 pub use identity::{EventHash, EventKey};
 pub use kind::{EventType, EventTypeError, MAX_EVENT_TYPE_LEN, SchemaVersion};
 pub use value::{EventInteger, EventMap, EventMapError, EventValue};
