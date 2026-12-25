@@ -7,4 +7,7 @@ mod translations;
 
 pub use actors::ActorId;
 pub use documents::{ContentHash, DocumentId};
-pub use events::{EventInteger, EventMap, EventMapError, EventValue};
+pub use events::{
+    EventCodecError, EventInteger, EventMap, EventMapError, EventValue, MAX_EVENT_VALUE_BYTES,
+    MAX_EVENT_VALUE_DEPTH, encode_event_value,
+};
