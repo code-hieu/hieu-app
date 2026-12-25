@@ -8,6 +8,6 @@ mod translations;
 pub use actors::ActorId;
 pub use documents::{ContentHash, DocumentId};
 pub use events::{
-    EventCodecError, EventInteger, EventMap, EventMapError, EventValue, MAX_EVENT_VALUE_BYTES,
-    MAX_EVENT_VALUE_DEPTH, decode_event_value, encode_event_value,
+    ActorSeq, EventCodecError, EventInteger, EventMap, EventMapError, EventValue, LamportCounter,
+    MAX_EVENT_VALUE_BYTES, MAX_EVENT_VALUE_DEPTH, decode_event_value, encode_event_value,
 };
