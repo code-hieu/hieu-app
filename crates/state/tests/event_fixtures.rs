@@ -115,3 +115,12 @@ fn contract_payload_round_trips_through_the_harness() {
     let encoded = encode_event(&fixed_envelope(&payload)).unwrap();
     assert_fixture(&payload, encoded.body(), &encoded.hash().to_hex());
 }
+
+#[test]
+fn test_golden_v1_fixture_matches_current_encoding_and_decodes() {
+    assert_fixture(
+        &representative_payload(),
+        include_bytes!("fixtures/events/test.golden.v1.cbor"),
+        include_str!("fixtures/events/test.golden.v1.sha256"),
+    );
+}
