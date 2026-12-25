@@ -9,5 +9,5 @@ pub use actors::ActorId;
 pub use documents::{ContentHash, DocumentId};
 pub use events::{
     EventCodecError, EventInteger, EventMap, EventMapError, EventValue, MAX_EVENT_VALUE_BYTES,
-    MAX_EVENT_VALUE_DEPTH, encode_event_value,
+    MAX_EVENT_VALUE_DEPTH, decode_event_value, encode_event_value,
 };
