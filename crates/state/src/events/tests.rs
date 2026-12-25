@@ -1,4 +1,5 @@
 use super::{EventInteger, EventMap, EventMapError, EventValue};
+use proptest::prelude::*;
 
 fn text(value: &str) -> EventValue {
     EventValue::Text(value.to_owned())
@@ -246,4 +247,106 @@ fn decoder_enforces_depth_and_size_limits() {
             limit: MAX_EVENT_VALUE_BYTES
         })
     );
+}
+
+fn text_strategy() -> impl Strategy<Value = String> {
+    let character = prop_oneof![
+        3 => proptest::char::range('a', 'z'),
+        1 => proptest::sample::select(vec!['é', '字', '😀', '\u{0301}', '\0', '\n']),
+        1 => any::<char>(),
+    ];
+    proptest::collection::vec(character, 0..=6)
+        .prop_map(|characters| characters.into_iter().collect())
+}
+
+fn integer_strategy() -> impl Strategy<Value = EventInteger> {
+    prop_oneof![
+        Just(EventInteger::from_u64(0)),
+        Just(EventInteger::from_u64(u64::MAX)),
+        Just(EventInteger::from_i64(i64::MIN)),
+        Just(EventInteger::from_i64(-1)),
+        any::<u64>().prop_map(EventInteger::from_u64),
+        any::<i64>().prop_map(EventInteger::from_i64),
+    ]
+}
+
+fn value_strategy() -> BoxedStrategy<EventValue> {
+    let leaf = prop_oneof![
+        Just(EventValue::Null),
+        any::<bool>().prop_map(EventValue::Bool),
+        integer_strategy().prop_map(EventValue::Integer),
+        text_strategy().prop_map(EventValue::Text),
+        proptest::collection::vec(any::<u8>(), 0..=8).prop_map(EventValue::Bytes),
+    ];
+    leaf.prop_recursive(3, 32, 4, |inner| {
+        prop_oneof![
+            proptest::collection::vec(inner.clone(), 0..=4).prop_map(EventValue::Array),
+            proptest::collection::btree_map(text_strategy(), inner, 0..=4)
+                .prop_map(|entries| { EventValue::Map(EventMap::new(entries).unwrap()) }),
+        ]
+    })
+    .boxed()
+}
+
+proptest! {
+    #[test]
+    fn generated_values_round_trip_canonically(value in value_strategy()) {
+        let bytes = encode_event_value(&value).unwrap();
+        let decoded = decode_event_value(&bytes).unwrap();
+        prop_assert_eq!(&decoded, &value);
+        prop_assert_eq!(encode_event_value(&decoded).unwrap(), bytes);
+    }
+}
+
+#[test]
+fn integer_boundaries_use_the_shortest_encoding() {
+    let unsigned = [
+        (0, 1),
+        (23, 1),
+        (24, 2),
+        (255, 2),
+        (256, 3),
+        (65_535, 3),
+        (65_536, 5),
+        (u32::MAX as u64, 5),
+        (u32::MAX as u64 + 1, 9),
+        (u64::MAX, 9),
+    ];
+    for (value, length) in unsigned {
+        let integer = EventValue::Integer(EventInteger::from_u64(value));
+        let bytes = encode_event_value(&integer).unwrap();
+        assert_eq!(bytes.len(), length, "unsigned {value}");
+        assert_eq!(decode_event_value(&bytes).unwrap(), integer);
+    }
+
+    let negative = [
+        (-1, 1),
+        (-24, 1),
+        (-25, 2),
+        (-256, 2),
+        (-257, 3),
+        (-65_536, 3),
+        (-65_537, 5),
+        (i64::MIN, 9),
+    ];
+    for (value, length) in negative {
+        let integer = EventValue::Integer(EventInteger::from_i64(value));
+        let bytes = encode_event_value(&integer).unwrap();
+        assert_eq!(bytes.len(), length, "negative {value}");
+        assert_eq!(decode_event_value(&bytes).unwrap(), integer);
+    }
+}
+
+#[test]
+fn unicode_and_binary_values_round_trip_unchanged() {
+    for text in ["", "café", "e\u{0301}", "字 😀", "line\n\0end"] {
+        let value = EventValue::Text(text.to_owned());
+        let bytes = encode_event_value(&value).unwrap();
+        assert_eq!(decode_event_value(&bytes).unwrap(), value);
+    }
+
+    let bytes: Vec<u8> = (0..=255).collect();
+    let value = EventValue::Bytes(bytes);
+    let encoded = encode_event_value(&value).unwrap();
+    assert_eq!(decode_event_value(&encoded).unwrap(), value);
 }
