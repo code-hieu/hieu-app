@@ -5,6 +5,7 @@ mod counters;
 mod envelope;
 mod identity;
 mod kind;
+mod payload;
 mod value;
 
 pub use codec::{
@@ -15,6 +16,7 @@ pub use counters::{ActorSeq, LamportCounter};
 pub use envelope::{EventEnvelope, EventEnvelopeError};
 pub use identity::{EventHash, EventKey};
 pub use kind::{EventType, EventTypeError, MAX_EVENT_TYPE_LEN, SchemaVersion};
+pub use payload::{EventDescriptor, EventPayload, PayloadError};
 pub use value::{EventInteger, EventMap, EventMapError, EventValue};
 
 #[cfg(test)]

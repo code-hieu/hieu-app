@@ -1,6 +1,9 @@
 use thiserror::Error;
 
-use crate::{ActorId, ActorSeq, EventKey, EventType, EventValue, LamportCounter, SchemaVersion};
+use crate::{
+    ActorId, ActorSeq, EventDescriptor, EventKey, EventPayload, EventType, EventValue,
+    LamportCounter, SchemaVersion,
+};
 
 /// Immutable content of an event before canonical encoding and hashing.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -34,6 +37,26 @@ impl EventEnvelope {
             lamport,
             payload,
         })
+    }
+
+    /// Builds an envelope from a typed payload and its declared descriptor.
+    pub fn from_payload<P: EventPayload>(
+        payload: &P,
+        actor_id: ActorId,
+        seq: ActorSeq,
+        lamport: LamportCounter,
+    ) -> Result<Self, EventEnvelopeError> {
+        let descriptor = P::descriptor();
+        let schema_version = descriptor.schema_version();
+        let event_type = descriptor.event_type().clone();
+        Self::new(
+            schema_version,
+            event_type,
+            actor_id,
+            seq,
+            lamport,
+            payload.to_value(),
+        )
     }
 
     /// Schema version of the event type's payload semantics.

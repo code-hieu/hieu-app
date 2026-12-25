@@ -1,7 +1,7 @@
 use super::{
     ActorSeq, EventEnvelope, EventEnvelopeError, EventHash, EventInteger, EventKey, EventMap,
-    EventMapError, EventType, EventTypeError, EventValue, LamportCounter, MAX_EVENT_TYPE_LEN,
-    SchemaVersion,
+    EventMapError, EventPayload, EventType, EventTypeError, EventValue, LamportCounter,
+    MAX_EVENT_TYPE_LEN, SchemaVersion,
 };
 use proptest::prelude::*;
 
@@ -506,4 +506,56 @@ fn envelopes_reject_zero_lamport_values() {
         EventValue::Null,
     );
     assert_eq!(result, Err(EventEnvelopeError::ZeroLamport));
+}
+
+#[derive(Debug, PartialEq, Eq)]
+struct TestTextPayload(String);
+
+impl super::EventPayload for TestTextPayload {
+    fn descriptor() -> super::EventDescriptor {
+        super::EventDescriptor::new(
+            EventType::new("test.text").unwrap(),
+            SchemaVersion::new(1).unwrap(),
+        )
+    }
+
+    fn to_value(&self) -> EventValue {
+        EventValue::Text(self.0.clone())
+    }
+
+    fn from_value(value: EventValue) -> Result<Self, super::PayloadError> {
+        match value {
+            EventValue::Text(text) => Ok(Self(text)),
+            _ => Err(super::PayloadError::new("expected text")),
+        }
+    }
+}
+
+#[test]
+fn typed_payloads_round_trip_and_construct_envelopes() {
+    let payload = TestTextPayload("hello".to_owned());
+    let actor = crate::ActorId::generate();
+    let seq = ActorSeq::first();
+    let lamport = LamportCounter::new(4);
+    let envelope = EventEnvelope::from_payload(&payload, actor, seq, lamport).unwrap();
+
+    assert_eq!(
+        envelope.event_type().as_str(),
+        TestTextPayload::descriptor().event_type().as_str()
+    );
+    assert_eq!(
+        envelope.schema_version(),
+        TestTextPayload::descriptor().schema_version()
+    );
+    assert_eq!(envelope.payload(), &EventValue::Text("hello".to_owned()));
+    assert_eq!(envelope.event_key(), EventKey::new(actor, seq));
+
+    let value = payload.to_value();
+    assert_eq!(TestTextPayload::from_value(value).unwrap(), payload);
+    assert_eq!(
+        TestTextPayload::from_value(EventValue::Null)
+            .unwrap_err()
+            .reason(),
+        "expected text"
+    );
 }
