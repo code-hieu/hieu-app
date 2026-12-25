@@ -3,7 +3,7 @@ id: doc-1
 title: Sync State Plan
 type: specification
 created_date: '2026-12-17T07:40:15Z'
-updated_date: '2026-12-22T10:56:32Z'
+updated_date: '2026-12-25T08:03:05Z'
 ---
 # Sync State Plan
 
@@ -37,3 +37,22 @@ For LWW fields, compare `(lamport_counter, event_hash)` lexicographically as uns
 | Sync metadata (event log, version vectors, Lamport state, peer cursors, local actor sequence) | Per replica / library | Append-only content-addressed event log; deterministic protocol state; never user-visible merge input |
 | Derived document caches (plaintext, source maps, segmentation spans, thumbnails, search indexes) | Per device/document cache | Not synced; rebuild from the document blob and application code |
 | Blob download cache, pending sync queue, transient viewport, undo stack, search history | Per device | Not synced or ephemeral local state |
+
+## Actor lifecycle
+
+Each writable local library store has one immutable actor ID, generated as a random UUIDv4. It identifies the authoring event stream, not a user, device credential, or synchronization peer.
+
+Create a new actor ID when:
+
+- initializing a new writable local library store;
+- creating another independent library store, even on the same device;
+- restoring a backup or cloning a store that may coexist with another writable copy;
+- making a read-only copy writable while its source might still write.
+
+Retain the actor ID when:
+
+- restarting or upgrading the app;
+- moving a store when no writable copy remains;
+- synchronizing or changing device display metadata or account.
+
+Never reset or reuse an actor's sequence. A peer that only transfers events does not need an actor ID until it initializes its own writable store.
