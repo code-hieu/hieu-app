@@ -1,6 +1,6 @@
 use super::{
-    ActorSeq, EventInteger, EventMap, EventMapError, EventType, EventTypeError, EventValue,
-    LamportCounter, MAX_EVENT_TYPE_LEN, SchemaVersion,
+    ActorSeq, EventHash, EventInteger, EventKey, EventMap, EventMapError, EventType,
+    EventTypeError, EventValue, LamportCounter, MAX_EVENT_TYPE_LEN, SchemaVersion,
 };
 use proptest::prelude::*;
 
@@ -433,4 +433,35 @@ fn event_type_accepts_only_stable_wire_identifiers() {
 fn unknown_valid_event_types_are_preserved_verbatim() {
     let future = EventType::new("future_kind.new_event").unwrap();
     assert_eq!(future.as_str(), "future_kind.new_event");
+}
+
+#[test]
+fn event_hashes_compare_as_unsigned_bytes_and_format_as_hex() {
+    let mut low = [0u8; 32];
+    low[31] = 1;
+    let mut high = [0u8; 32];
+    high[0] = 1;
+    let low = EventHash::from_bytes(low);
+    let high = EventHash::from_bytes(high);
+
+    assert!(low < high);
+    assert_eq!(low.as_bytes()[31], 1);
+    assert_eq!(low.to_hex().len(), 64);
+    assert_eq!(low.to_string(), low.to_hex());
+    assert_eq!(
+        low.to_hex(),
+        "0000000000000000000000000000000000000000000000000000000000000001"
+    );
+}
+
+#[test]
+fn event_keys_combine_actor_and_sequence() {
+    let actor = crate::ActorId::generate();
+    let seq = ActorSeq::new(7).unwrap();
+    let key = EventKey::new(actor, seq);
+
+    assert_eq!(key.actor(), actor);
+    assert_eq!(key.seq(), seq);
+    assert_eq!(key.to_string(), format!("{actor}:7"));
+    assert_eq!(key, EventKey::new(actor, seq));
 }
