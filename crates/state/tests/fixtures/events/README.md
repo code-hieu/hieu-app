@@ -12,3 +12,13 @@ result byte-for-byte against the committed files.
 
 These files are read-only test assets. Tests must never regenerate or rewrite
 them.
+
+## Versioning policy
+
+- Committed fixtures are immutable. Tests must never rewrite them.
+- Any wire-visible payload change requires a new schema version and new
+  `<event_type>.v<new>.cbor` / `.sha256` fixtures.
+- Existing fixtures and decoders for older schema versions remain in place.
+- A new production event type adds a v1 fixture as part of its implementation.
+- Golden bytes catch wire-format changes. Semantic constraints that do not alter
+  encoded bytes still require direct tests and review.
