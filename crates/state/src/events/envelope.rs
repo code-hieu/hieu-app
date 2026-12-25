@@ -1,8 +1,7 @@
 use thiserror::Error;
 
 use crate::{
-    ActorId, ActorSeq, EventDescriptor, EventKey, EventPayload, EventType, EventValue,
-    LamportCounter, SchemaVersion,
+    ActorId, ActorSeq, EventKey, EventPayload, EventType, EventValue, LamportCounter, SchemaVersion,
 };
 
 /// Immutable content of an event before canonical encoding and hashing.

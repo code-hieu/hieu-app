@@ -277,3 +277,22 @@ fn fixture_fails_typed_decoding_for_wrong_descriptor_or_payload() {
         Err(TypedDecodeError::InvalidPayload(_))
     ));
 }
+
+#[test]
+fn fixture_directory_contains_only_registered_pairs() {
+    let directory = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/events");
+    let mut actual: Vec<String> = std::fs::read_dir(directory)
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+        .filter(|name| name != "README.md")
+        .collect();
+    actual.sort();
+
+    let expected = [
+        "test.golden.v1.cbor",
+        "test.golden.v1.sha256",
+        "test.golden.v2.cbor",
+        "test.golden.v2.sha256",
+    ];
+    assert_eq!(actual, expected);
+}

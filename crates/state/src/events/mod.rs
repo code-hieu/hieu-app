@@ -1,4 +1,8 @@
-//! Restricted, canonical event values.
+//! Restricted, canonical event values and immutable event records.
+//!
+//! Changes to the event envelope or production payload wire formats are guarded
+//! by golden fixtures under `tests/fixtures/events`. Every production payload
+//! type adds a fixture for each schema version it supports.
 
 mod codec;
 mod counters;
