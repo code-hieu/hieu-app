@@ -1,7 +1,9 @@
 use super::{
-    ActorSeq, EventEnvelope, EventEnvelopeError, EventHash, EventHashError, EventInteger, EventKey,
-    EventMap, EventMapError, EventPayload, EventType, EventTypeError, EventValue, LamportCounter,
-    MAX_EVENT_TYPE_LEN, SchemaVersion, encode_event, encode_event_body, hash_event_body,
+    ActorSeq, DecodedEvent, EventCodecError, EventDecodeError, EventEnvelope, EventEnvelopeError,
+    EventHash, EventHashError, EventInteger, EventKey, EventMap, EventMapError, EventPayload,
+    EventType, EventTypeError, EventValue, LamportCounter, MAX_EVENT_TYPE_LEN,
+    MAX_EVENT_VALUE_BYTES, MAX_EVENT_VALUE_DEPTH, SchemaVersion, TypedDecodeError, decode_event,
+    decode_event_value, encode_event, encode_event_body, encode_event_value, hash_event_body,
     verify_event_body,
 };
 use proptest::prelude::*;
@@ -53,11 +55,6 @@ fn maps_are_sorted_by_canonical_encoded_key_order() {
     assert_eq!(forward.len(), 3);
     assert!(!forward.is_empty());
 }
-
-use super::{
-    EventCodecError, MAX_EVENT_VALUE_BYTES, MAX_EVENT_VALUE_DEPTH, decode_event_value,
-    encode_event_value,
-};
 
 fn assert_encoding(value: EventValue, expected: &[u8]) {
     assert_eq!(encode_event_value(&value).unwrap(), expected);
@@ -634,4 +631,152 @@ fn verification_rejects_tampered_event_bodies() {
     assert_eq!(expected, encoded.hash());
     assert_eq!(actual, hash_event_body(&tampered));
     assert_ne!(actual, expected);
+}
+
+fn raw_event_fields() -> Vec<EventValue> {
+    vec![
+        EventValue::Integer(EventInteger::from_u64(1)),
+        EventValue::Text("document.created".to_owned()),
+        EventValue::Bytes(vec![0; 16]),
+        EventValue::Integer(EventInteger::from_u64(1)),
+        EventValue::Integer(EventInteger::from_u64(1)),
+        EventValue::Null,
+    ]
+}
+
+fn encode_raw_event(fields: Vec<EventValue>) -> Vec<u8> {
+    encode_event_value(&EventValue::Array(fields)).unwrap()
+}
+
+#[test]
+fn decoded_events_round_trip_without_losing_fields_or_hashes() {
+    let envelope = sample_event_envelope();
+    let encoded = encode_event(&envelope).unwrap();
+    let decoded = decode_event(encoded.body()).unwrap();
+
+    assert_eq!(decoded.envelope(), &envelope);
+    assert_eq!(decoded.hash(), encoded.hash());
+}
+
+#[test]
+fn decoding_rejects_invalid_envelope_shapes_and_fields() {
+    let not_array = encode_event_value(&EventValue::Null).unwrap();
+    assert_eq!(decode_event(&not_array), Err(EventDecodeError::NotArray));
+
+    let mut short = raw_event_fields();
+    short.pop();
+    assert_eq!(
+        decode_event(&encode_raw_event(short)),
+        Err(EventDecodeError::Length { actual: 5 })
+    );
+
+    let cases: Vec<(usize, EventValue, EventDecodeError)> = vec![
+        (
+            0,
+            EventValue::Null,
+            EventDecodeError::InvalidField("schema_version"),
+        ),
+        (
+            0,
+            EventValue::Integer(EventInteger::from_u64(0)),
+            EventDecodeError::InvalidSchemaVersion,
+        ),
+        (
+            1,
+            EventValue::Bool(true),
+            EventDecodeError::InvalidField("event_type"),
+        ),
+        (
+            2,
+            EventValue::Bytes(vec![0; 15]),
+            EventDecodeError::InvalidActorId,
+        ),
+        (
+            3,
+            EventValue::Integer(EventInteger::from_u64(0)),
+            EventDecodeError::InvalidSequence,
+        ),
+        (
+            4,
+            EventValue::Integer(EventInteger::from_u64(0)),
+            EventDecodeError::InvalidLamport,
+        ),
+    ];
+    for (index, replacement, expected) in cases {
+        let mut fields = raw_event_fields();
+        fields[index] = replacement;
+        assert_eq!(decode_event(&encode_raw_event(fields)), Err(expected));
+    }
+
+    let mut fields = raw_event_fields();
+    fields[1] = EventValue::Text("Bad.Type".to_owned());
+    assert_eq!(
+        decode_event(&encode_raw_event(fields)),
+        Err(EventDecodeError::InvalidEventType(
+            EventTypeError::InvalidSegment
+        ))
+    );
+}
+
+#[test]
+fn typed_payload_decoding_preserves_unknown_events_and_versions() {
+    let payload = TestTextPayload("hello".to_owned());
+    let actor = crate::ActorId::generate();
+    let registered =
+        EventEnvelope::from_payload(&payload, actor, ActorSeq::first(), LamportCounter::new(1))
+            .unwrap();
+    let encoded = encode_event(&registered).unwrap();
+    let decoded = decode_event(encoded.body()).unwrap();
+    assert_eq!(
+        decoded.decode_payload::<TestTextPayload>().unwrap(),
+        payload
+    );
+
+    let future = EventEnvelope::new(
+        SchemaVersion::new(99).unwrap(),
+        EventType::new("future.event").unwrap(),
+        actor,
+        ActorSeq::first(),
+        LamportCounter::new(1),
+        EventValue::Null,
+    )
+    .unwrap();
+    let decoded = decode_event(&encode_event(&future).unwrap().body().to_vec()).unwrap();
+    assert_eq!(decoded.envelope().event_type().as_str(), "future.event");
+    assert_eq!(decoded.envelope().schema_version().get(), 99);
+    assert_eq!(decoded.envelope().payload(), &EventValue::Null);
+    assert!(matches!(
+        decoded.decode_payload::<TestTextPayload>(),
+        Err(TypedDecodeError::WrongEventType { .. })
+    ));
+
+    let newer_schema = EventEnvelope::new(
+        SchemaVersion::new(2).unwrap(),
+        EventType::new("test.text").unwrap(),
+        actor,
+        ActorSeq::first(),
+        LamportCounter::new(1),
+        EventValue::Text("hello".to_owned()),
+    )
+    .unwrap();
+    let decoded = decode_event(&encode_event(&newer_schema).unwrap().body().to_vec()).unwrap();
+    assert!(matches!(
+        decoded.decode_payload::<TestTextPayload>(),
+        Err(TypedDecodeError::UnsupportedSchemaVersion { .. })
+    ));
+
+    let invalid_payload = EventEnvelope::new(
+        SchemaVersion::new(1).unwrap(),
+        EventType::new("test.text").unwrap(),
+        actor,
+        ActorSeq::first(),
+        LamportCounter::new(1),
+        EventValue::Null,
+    )
+    .unwrap();
+    let decoded = decode_event(&encode_event(&invalid_payload).unwrap().body().to_vec()).unwrap();
+    assert!(matches!(
+        decoded.decode_payload::<TestTextPayload>(),
+        Err(TypedDecodeError::InvalidPayload(_))
+    ));
 }

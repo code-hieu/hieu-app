@@ -2,6 +2,7 @@
 
 mod codec;
 mod counters;
+mod decoding;
 mod encoding;
 mod envelope;
 mod hash;
@@ -15,6 +16,9 @@ pub use codec::{
     encode_event_value,
 };
 pub use counters::{ActorSeq, LamportCounter};
+pub use decoding::{
+    DecodedEvent, EventDecodeError, TypedDecodeError, decode_event, decode_payload,
+};
 pub use encoding::{EncodedEvent, encode_event, encode_event_body};
 pub use envelope::{EventEnvelope, EventEnvelopeError};
 pub use hash::{EventHashError, hash_event_body, verify_event_body};

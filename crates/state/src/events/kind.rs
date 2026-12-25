@@ -9,6 +9,12 @@ pub const MAX_EVENT_TYPE_LEN: usize = 128;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct SchemaVersion(u16);
 
+impl fmt::Display for SchemaVersion {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(formatter, "{}", self.0)
+    }
+}
+
 impl SchemaVersion {
     /// Creates a schema version, rejecting zero.
     pub const fn new(value: u16) -> Option<Self> {
