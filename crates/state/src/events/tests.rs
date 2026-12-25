@@ -1,7 +1,8 @@
 use super::{
-    ActorSeq, EventEnvelope, EventEnvelopeError, EventHash, EventInteger, EventKey, EventMap,
-    EventMapError, EventPayload, EventType, EventTypeError, EventValue, LamportCounter,
-    MAX_EVENT_TYPE_LEN, SchemaVersion, encode_event_body,
+    ActorSeq, EventEnvelope, EventEnvelopeError, EventHash, EventHashError, EventInteger, EventKey,
+    EventMap, EventMapError, EventPayload, EventType, EventTypeError, EventValue, LamportCounter,
+    MAX_EVENT_TYPE_LEN, SchemaVersion, encode_event, encode_event_body, hash_event_body,
+    verify_event_body,
 };
 use proptest::prelude::*;
 
@@ -583,4 +584,54 @@ fn event_bodies_use_the_fixed_six_element_array() {
     expected.extend_from_slice(b"hello");
 
     assert_eq!(encode_event_body(&envelope).unwrap(), expected);
+}
+
+fn sample_event_envelope() -> EventEnvelope {
+    let actor = crate::ActorId::from_uuid(uuid::Uuid::from_bytes([
+        0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15,
+    ]));
+    EventEnvelope::new(
+        SchemaVersion::new(1).unwrap(),
+        EventType::new("document.created").unwrap(),
+        actor,
+        ActorSeq::new(2).unwrap(),
+        LamportCounter::new(3),
+        EventValue::Text("hello".to_owned()),
+    )
+    .unwrap()
+}
+
+#[test]
+fn event_hash_uses_the_domain_separator_and_known_vector() {
+    let encoded = encode_event(&sample_event_envelope()).unwrap();
+
+    assert_eq!(
+        encoded.body().len(),
+        44,
+        "encoded body unexpectedly changed size"
+    );
+    assert_eq!(
+        encoded.hash().to_hex(),
+        "35e71991174ca5033f4fcf5278ac966a31f1c605e1c8943452b3157d2d69058e"
+    );
+    assert_ne!(
+        encoded.hash().to_hex(),
+        "74c3ba3874f2f5ce8c0c674758c65be6b2462797e734e59d91903aea38541303",
+        "event hash must not equal an undomained hash of the body"
+    );
+    assert_eq!(hash_event_body(encoded.body()), encoded.hash());
+    verify_event_body(encoded.body(), encoded.hash()).unwrap();
+}
+
+#[test]
+fn verification_rejects_tampered_event_bodies() {
+    let encoded = encode_event(&sample_event_envelope()).unwrap();
+    let mut tampered = encoded.body().to_vec();
+    tampered.push(0);
+
+    let error = verify_event_body(&tampered, encoded.hash()).unwrap_err();
+    let EventHashError::Mismatch { expected, actual } = error;
+    assert_eq!(expected, encoded.hash());
+    assert_eq!(actual, hash_event_body(&tampered));
+    assert_ne!(actual, expected);
 }
