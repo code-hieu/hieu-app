@@ -12,7 +12,6 @@ mod identity;
 mod memory_store;
 mod sqlite_store;
 mod store;
-mod value;
 
 pub use codec::{
     DecodedEvent, EncodedEvent, EventCodecError, EventDecodeError, MAX_EVENT_VALUE_BYTES,
@@ -21,15 +20,15 @@ pub use codec::{
 };
 pub use counters::{ActorSeq, LamportCounter};
 pub use envelope::{
-    EventDescriptor, EventEnvelope, EventEnvelopeError, EventPayload, EventType, EventTypeError,
-    MAX_EVENT_TYPE_LEN, PayloadError, SchemaVersion,
+    EventDescriptor, EventEnvelope, EventEnvelopeError, EventInteger, EventMap, EventMapError,
+    EventPayload, EventType, EventTypeError, EventValue, MAX_EVENT_TYPE_LEN, PayloadError,
+    SchemaVersion,
 };
 pub use hash::{EventHash, EventHashError, hash_event_body, verify_event_body};
 pub use identity::EventKey;
 pub use memory_store::MemoryEventStorage;
 pub use sqlite_store::{SqliteEventStorage, SqliteStorageError};
 pub use store::{EventStorage, RemoteInsert, StorageError, StoreMetadata, StoredEvent};
-pub use value::{EventInteger, EventMap, EventMapError, EventValue};
 
 #[cfg(test)]
 mod storage_contract;

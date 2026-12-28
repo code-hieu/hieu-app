@@ -6,7 +6,10 @@ use std::fmt;
 use thiserror::Error;
 
 use super::kind::{EventType, SchemaVersion};
-use crate::EventValue;
+
+mod value;
+
+pub use value::{EventInteger, EventMap, EventMapError, EventValue};
 
 /// Stable type and payload schema version for an event payload.
 #[derive(Debug, Clone, PartialEq, Eq)]
