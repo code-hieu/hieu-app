@@ -24,8 +24,8 @@ pub use envelope::{
     EventDescriptor, EventEnvelope, EventEnvelopeError, EventPayload, EventType, EventTypeError,
     MAX_EVENT_TYPE_LEN, PayloadError, SchemaVersion,
 };
-pub use hash::{EventHashError, hash_event_body, verify_event_body};
-pub use identity::{EventHash, EventKey};
+pub use hash::{EventHash, EventHashError, hash_event_body, verify_event_body};
+pub use identity::EventKey;
 pub use memory_store::MemoryEventStorage;
 pub use sqlite_store::{SqliteEventStorage, SqliteStorageError};
 pub use store::{EventStorage, RemoteInsert, StorageError, StoreMetadata, StoredEvent};
