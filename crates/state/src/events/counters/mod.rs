@@ -1,3 +1,6 @@
+#[cfg(test)]
+mod tests;
+
 /// Positive, contiguous position of an event in one actor's stream.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct ActorSeq(u64);
