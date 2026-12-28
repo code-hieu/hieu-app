@@ -3,6 +3,12 @@
 #[cfg(test)]
 mod tests;
 
+mod memory_store;
+mod sqlite_store;
+
+pub use memory_store::MemoryEventStorage;
+pub use sqlite_store::{SqliteEventStorage, SqliteStorageError};
+
 use thiserror::Error;
 
 use crate::{ActorId, ActorSeq, EventEnvelope, EventHash, EventKey, LamportCounter};

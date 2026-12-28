@@ -1,5 +1,8 @@
 //! Placeholder for the future SQLite-backed event storage.
 
+#[cfg(test)]
+mod tests;
+
 use thiserror::Error;
 
 use crate::{ActorId, ActorSeq, EventHash, EventKey};

@@ -9,8 +9,6 @@ mod counters;
 mod envelope;
 mod hash;
 mod identity;
-mod memory_store;
-mod sqlite_store;
 
 pub use codec::{
     DecodedEvent, EncodedEvent, EventCodecError, EventDecodeError, MAX_EVENT_VALUE_BYTES,
@@ -25,8 +23,6 @@ pub use envelope::{
 };
 pub use hash::{EventHash, EventHashError, hash_event_body, verify_event_body};
 pub use identity::EventKey;
-pub use memory_store::MemoryEventStorage;
-pub use sqlite_store::{SqliteEventStorage, SqliteStorageError};
 
 #[cfg(test)]
 mod tests;
