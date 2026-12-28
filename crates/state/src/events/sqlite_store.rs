@@ -4,7 +4,7 @@ use thiserror::Error;
 
 use crate::{ActorId, ActorSeq, EventHash, EventKey};
 
-use super::{EventStorage, RemoteInsert, StorageError, StoreMetadata, StoredEvent};
+use crate::storage::{EventStorage, RemoteInsert, StorageError, StoreMetadata, StoredEvent};
 
 /// Placeholder error type for the unimplemented SQLite backend.
 #[derive(Debug, Clone, PartialEq, Eq, Error)]

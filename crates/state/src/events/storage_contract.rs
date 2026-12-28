@@ -1,9 +1,9 @@
 use std::fmt::Debug;
 
 use super::{
-    ActorSeq, EventEnvelope, EventStorage, EventType, EventValue, LamportCounter, RemoteInsert,
-    SchemaVersion, StorageError, StoreMetadata, StoredEvent, encode_event,
+    ActorSeq, EventEnvelope, EventType, EventValue, LamportCounter, SchemaVersion, encode_event,
 };
+use crate::storage::{EventStorage, RemoteInsert, StorageError, StoreMetadata, StoredEvent};
 
 pub(super) trait StorageFactory {
     type Storage: EventStorage;

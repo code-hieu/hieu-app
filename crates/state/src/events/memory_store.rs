@@ -2,7 +2,7 @@ use std::collections::{BTreeMap, HashMap};
 
 use crate::{ActorId, ActorSeq, EventHash, EventKey};
 
-use super::{EventStorage, RemoteInsert, StorageError, StoreMetadata, StoredEvent};
+use crate::storage::{EventStorage, RemoteInsert, StorageError, StoreMetadata, StoredEvent};
 
 /// In-memory append-only event storage for tests and non-persistent use.
 #[derive(Debug, Default)]
