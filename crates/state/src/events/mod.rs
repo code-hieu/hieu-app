@@ -14,6 +14,7 @@ mod identity;
 mod kind;
 mod memory_store;
 mod payload;
+mod sqlite_store;
 mod store;
 mod value;
 
@@ -32,6 +33,7 @@ pub use identity::{EventHash, EventKey};
 pub use kind::{EventType, EventTypeError, MAX_EVENT_TYPE_LEN, SchemaVersion};
 pub use memory_store::{MemoryEventStorage, MemoryStorageError};
 pub use payload::{EventDescriptor, EventPayload, PayloadError};
+pub use sqlite_store::{SqliteEventStorage, SqliteStorageError};
 pub use store::{EventStorage, RemoteInsert, StoreMetadata, StoredEvent};
 pub use value::{EventInteger, EventMap, EventMapError, EventValue};
 
