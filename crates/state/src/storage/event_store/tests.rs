@@ -175,3 +175,147 @@ fn encoding_failure_does_not_consume_sequence_or_lamport() {
             .is_empty()
     );
 }
+
+fn encoded_remote_event(
+    actor: crate::ActorId,
+    seq: u64,
+    lamport: u64,
+    text: &str,
+) -> crate::EncodedEvent {
+    let envelope = crate::EventEnvelope::new(
+        SchemaVersion::new(1).unwrap(),
+        EventType::new("test.remote").unwrap(),
+        actor,
+        ActorSeq::new(seq).unwrap(),
+        LamportCounter::new(lamport),
+        EventValue::Text(text.to_owned()),
+    )
+    .unwrap();
+    crate::encode_event(&envelope).unwrap()
+}
+
+#[test]
+fn remote_events_are_inserted_and_advance_lamport_only() {
+    let local_actor = crate::ActorId::generate();
+    let remote_actor = crate::ActorId::generate();
+    let mut store = EventStore::open(MemoryEventStorage::new(), local_actor).unwrap();
+    let local_event = store.append(&TextPayload("local".to_owned())).unwrap();
+    let remote = encoded_remote_event(remote_actor, 1, 5, "remote");
+
+    assert!(matches!(
+        store.accept_remote(remote.body(), remote.hash()).unwrap(),
+        crate::RemoteInsert::Inserted
+    ));
+
+    let metadata = store.metadata().unwrap();
+    assert_eq!(metadata.local_actor(), local_actor);
+    assert_eq!(metadata.last_local_seq(), Some(ActorSeq::first()));
+    assert_eq!(metadata.lamport().get(), 5);
+    assert_eq!(
+        store
+            .storage()
+            .event_by_hash(remote.hash())
+            .unwrap()
+            .unwrap()
+            .body(),
+        remote.body()
+    );
+    assert_eq!(
+        store.storage().event(local_event.key()).unwrap(),
+        Some(local_event)
+    );
+}
+
+#[test]
+fn remote_duplicate_and_conflict_leave_metadata_unchanged() {
+    let local_actor = crate::ActorId::generate();
+    let remote_actor = crate::ActorId::generate();
+    let mut store = EventStore::open(MemoryEventStorage::new(), local_actor).unwrap();
+    let remote = encoded_remote_event(remote_actor, 1, 5, "remote");
+    store.accept_remote(remote.body(), remote.hash()).unwrap();
+    let metadata = store.metadata().unwrap();
+
+    assert!(matches!(
+        store.accept_remote(remote.body(), remote.hash()).unwrap(),
+        crate::RemoteInsert::AlreadyPresent
+    ));
+    assert_eq!(store.metadata().unwrap(), metadata);
+
+    let conflict = encoded_remote_event(remote_actor, 1, 9, "conflict");
+    assert!(matches!(
+        store
+            .accept_remote(conflict.body(), conflict.hash())
+            .unwrap(),
+        crate::RemoteInsert::Conflict
+    ));
+    assert_eq!(store.metadata().unwrap(), metadata);
+    assert_eq!(
+        store
+            .storage()
+            .event_by_hash(remote.hash())
+            .unwrap()
+            .unwrap()
+            .body(),
+        remote.body()
+    );
+}
+
+#[test]
+fn remote_events_cannot_create_new_local_actor_history() {
+    let local_actor = crate::ActorId::generate();
+    let mut store = EventStore::open(MemoryEventStorage::new(), local_actor).unwrap();
+    let metadata = store.metadata().unwrap();
+    let claimed = encoded_remote_event(local_actor, 2, 5, "forged");
+
+    assert!(matches!(
+        store.accept_remote(claimed.body(), claimed.hash()),
+        Err(EventStoreError::LocalActorEvent)
+    ));
+    assert_eq!(store.metadata().unwrap(), metadata);
+    assert!(
+        store
+            .storage()
+            .actor_events(local_actor, None, 10)
+            .unwrap()
+            .is_empty()
+    );
+}
+
+#[test]
+fn remote_events_must_verify_and_decode_before_mutation() {
+    let local_actor = crate::ActorId::generate();
+    let mut store = EventStore::open(MemoryEventStorage::new(), local_actor).unwrap();
+    let metadata = store.metadata().unwrap();
+    let remote_actor = crate::ActorId::generate();
+    let remote = encoded_remote_event(remote_actor, 1, 5, "remote");
+
+    let wrong_hash = crate::EventHash::from_bytes([0; 32]);
+    assert!(matches!(
+        store.accept_remote(remote.body(), wrong_hash),
+        Err(EventStoreError::Hash(_))
+    ));
+    assert!(matches!(
+        store.accept_remote(&[0xff], remote.hash()),
+        Err(EventStoreError::Hash(_)) | Err(EventStoreError::Decode(_))
+    ));
+    assert_eq!(store.metadata().unwrap(), metadata);
+    assert!(
+        store
+            .storage()
+            .actor_events(remote_actor, None, 10)
+            .unwrap()
+            .is_empty()
+    );
+}
+
+#[test]
+fn stored_local_event_returned_remotely_is_already_present() {
+    let actor = crate::ActorId::generate();
+    let mut store = EventStore::open(MemoryEventStorage::new(), actor).unwrap();
+    let event = store.append(&TextPayload("local".to_owned())).unwrap();
+
+    assert!(matches!(
+        store.accept_remote(event.body(), event.hash()).unwrap(),
+        crate::RemoteInsert::AlreadyPresent
+    ));
+}

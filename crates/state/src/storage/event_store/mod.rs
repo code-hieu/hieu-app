@@ -1,11 +1,11 @@
 use thiserror::Error;
 
 use crate::{
-    ActorId, ActorSeq, EventCodecError, EventEnvelope, EventEnvelopeError, EventPayload,
-    encode_event,
+    ActorId, ActorSeq, EventCodecError, EventDecodeError, EventEnvelope, EventEnvelopeError,
+    EventHash, EventHashError, EventPayload, decode_event, encode_event, verify_event_body,
 };
 
-use super::{EventStorage, StorageError, StoreMetadata, StoredEvent};
+use super::{EventStorage, RemoteInsert, StorageError, StoreMetadata, StoredEvent};
 
 #[cfg(test)]
 mod tests;
@@ -75,6 +75,41 @@ impl<S: EventStorage> EventStore<S> {
         Ok(event)
     }
 
+    /// Accepts a wire-encoded remote event after verifying and decoding it.
+    ///
+    /// A new event advances the local Lamport clock to the maximum of the current
+    /// and remote values. Duplicate and conflicting events do not change metadata.
+    /// A new event claiming the local actor is rejected.
+    pub fn accept_remote(
+        &mut self,
+        body: &[u8],
+        expected_hash: EventHash,
+    ) -> Result<RemoteInsert, EventStoreError<S::BackendError>> {
+        verify_event_body(body, expected_hash)?;
+        let decoded = decode_event(body)?;
+        let key = decoded.envelope().event_key();
+        let local_actor = self.metadata()?.local_actor();
+
+        if decoded.envelope().actor_id() == local_actor {
+            return match self.storage.event(key)? {
+                Some(existing) if existing.hash() == expected_hash => {
+                    Ok(RemoteInsert::AlreadyPresent)
+                }
+                Some(_) => Ok(RemoteInsert::Conflict),
+                None => Err(EventStoreError::LocalActorEvent),
+            };
+        }
+
+        let current = self.metadata()?;
+        let updated = if decoded.envelope().lamport() > current.lamport() {
+            current.with_lamport(decoded.envelope().lamport())
+        } else {
+            current
+        };
+        let event = StoredEvent::new(decoded.into_envelope(), body.to_vec(), expected_hash);
+        Ok(self.storage.insert_remote(event, updated)?)
+    }
+
     /// Borrows the underlying storage backend.
     pub fn storage(&self) -> &S {
         &self.storage
@@ -101,4 +136,10 @@ pub enum EventStoreError<E> {
     LamportExhausted,
     #[error("fork must select a different actor ID")]
     ActorUnchanged,
+    #[error("event is not canonical or its hash does not match")]
+    Hash(#[from] EventHashError),
+    #[error("event body could not be decoded: {0}")]
+    Decode(#[from] EventDecodeError),
+    #[error("remote event claims the local actor without matching stored history")]
+    LocalActorEvent,
 }
