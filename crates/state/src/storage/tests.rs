@@ -1,3 +1,4 @@
+use proptest::prelude::*;
 use std::fmt::Debug;
 
 use crate::{
@@ -242,6 +243,17 @@ where
 macro_rules! storage_backend_tests {
     ($module:ident, $factory:expr) => {
         mod $module {
+            use proptest::prelude::*;
+
+            proptest! {
+                #[test]
+                fn generated_storage_operations_match_model(
+                    ops in super::storage_op_sequence(),
+                ) {
+                    super::generated_storage_operations_match_model($factory, ops);
+                }
+            }
+
             #[test]
             fn metadata_initialization_and_replacement() {
                 super::metadata_initializes_once_and_replaces_only_when_expected($factory);
@@ -367,3 +379,348 @@ impl StorageFactory for MemoryFactory {
 }
 
 storage_backend_tests!(memory, super::MemoryFactory);
+
+#[derive(Debug, Clone)]
+enum StorageOp {
+    Initialize {
+        actor: u8,
+        seq: u8,
+        lamport: u8,
+    },
+    Replace {
+        actor: u8,
+        seq: u8,
+        lamport: u8,
+        stale: bool,
+    },
+    AppendLocal {
+        actor: u8,
+        seq: u8,
+        lamport: u8,
+        text: u8,
+        stale: bool,
+        next_lamport: u8,
+    },
+    InsertRemote {
+        actor: u8,
+        seq: u8,
+        lamport: u8,
+        text: u8,
+        next_lamport: u8,
+    },
+    LookupKey {
+        actor: u8,
+        seq: u8,
+    },
+    LookupHash {
+        seed: u8,
+    },
+    ActorEvents {
+        actor: u8,
+        after: Option<u8>,
+        limit: u8,
+    },
+}
+
+fn storage_op_strategy() -> impl Strategy<Value = StorageOp> {
+    prop_oneof![
+        (0u8..=2, 0u8..=8, 0u8..=10).prop_map(|(actor, seq, lamport)| StorageOp::Initialize {
+            actor,
+            seq,
+            lamport
+        }),
+        (0u8..=2, 0u8..=8, 0u8..=10, any::<bool>()).prop_map(|(actor, seq, lamport, stale)| {
+            StorageOp::Replace {
+                actor,
+                seq,
+                lamport,
+                stale,
+            }
+        }),
+        (0u8..=2, 1u8..=8, 1u8..=10, 0u8..=4, any::<bool>(), 0u8..=12).prop_map(
+            |(actor, seq, lamport, text, stale, next_lamport)| StorageOp::AppendLocal {
+                actor,
+                seq,
+                lamport,
+                text,
+                stale,
+                next_lamport
+            }
+        ),
+        (0u8..=2, 1u8..=8, 1u8..=10, 0u8..=4, 0u8..=12).prop_map(
+            |(actor, seq, lamport, text, next_lamport)| StorageOp::InsertRemote {
+                actor,
+                seq,
+                lamport,
+                text,
+                next_lamport
+            }
+        ),
+        (0u8..=2, 1u8..=8).prop_map(|(actor, seq)| StorageOp::LookupKey { actor, seq }),
+        any::<u8>().prop_map(|seed| StorageOp::LookupHash { seed }),
+        (0u8..=2, proptest::option::of(0u8..=8), 0u8..=6).prop_map(|(actor, after, limit)| {
+            StorageOp::ActorEvents {
+                actor,
+                after,
+                limit,
+            }
+        }),
+    ]
+}
+
+fn storage_op_sequence() -> impl Strategy<Value = Vec<StorageOp>> {
+    proptest::collection::vec(storage_op_strategy(), 0..=24)
+}
+
+fn actor_for(index: u8) -> crate::ActorId {
+    crate::ActorId::from_uuid(uuid::Uuid::from_bytes([index; 16]))
+}
+
+fn metadata_for(actor: u8, seq: u8, lamport: u8) -> StoreMetadata {
+    let mut metadata =
+        StoreMetadata::new(actor_for(actor)).with_lamport(LamportCounter::new(u64::from(lamport)));
+    if seq != 0 {
+        metadata = metadata.after_local_event(
+            ActorSeq::new(u64::from(seq)).unwrap(),
+            LamportCounter::new(u64::from(lamport)),
+        );
+    }
+    metadata
+}
+
+fn event_for(actor: u8, seq: u8, lamport: u8, text: u8) -> StoredEvent {
+    stored_event_for(
+        actor_for(actor),
+        u64::from(seq),
+        u64::from(lamport),
+        &format!("text-{text}"),
+    )
+}
+
+#[derive(Default)]
+struct StorageModel {
+    metadata: Option<StoreMetadata>,
+    events: std::collections::BTreeMap<crate::EventKey, StoredEvent>,
+    hashes: std::collections::HashMap<EventHash, crate::EventKey>,
+}
+
+enum ExpectedStorageError {
+    MetadataMissing,
+    MetadataMismatch,
+    DuplicateKey,
+    DuplicateHash,
+}
+
+fn assert_storage_error<E: Debug>(
+    result: Result<(), StorageError<E>>,
+    expected: ExpectedStorageError,
+) {
+    match (result, expected) {
+        (Err(StorageError::MetadataMissing), ExpectedStorageError::MetadataMissing)
+        | (Err(StorageError::MetadataMismatch), ExpectedStorageError::MetadataMismatch)
+        | (Err(StorageError::DuplicateKey), ExpectedStorageError::DuplicateKey)
+        | (Err(StorageError::DuplicateHash), ExpectedStorageError::DuplicateHash) => {}
+        (other, _) => panic!("unexpected storage result: {:?}", other),
+    }
+}
+
+impl StorageModel {
+    fn append_local(
+        &mut self,
+        expected: StoreMetadata,
+        event: StoredEvent,
+        updated: StoreMetadata,
+    ) -> Result<(), ExpectedStorageError> {
+        if self.metadata.is_none() {
+            return Err(ExpectedStorageError::MetadataMissing);
+        }
+        if self.metadata != Some(expected) {
+            return Err(ExpectedStorageError::MetadataMismatch);
+        }
+        let key = event.key();
+        if self.events.contains_key(&key) {
+            return Err(ExpectedStorageError::DuplicateKey);
+        }
+        if self.hashes.contains_key(&event.hash()) {
+            return Err(ExpectedStorageError::DuplicateHash);
+        }
+        self.hashes.insert(event.hash(), key);
+        self.events.insert(key, event);
+        self.metadata = Some(updated);
+        Ok(())
+    }
+
+    fn insert_remote(
+        &mut self,
+        event: StoredEvent,
+        updated: StoreMetadata,
+    ) -> Result<RemoteInsert, ExpectedStorageError> {
+        if self.metadata.is_none() {
+            return Err(ExpectedStorageError::MetadataMissing);
+        }
+        let key = event.key();
+        if let Some(existing) = self.events.get(&key) {
+            return Ok(if existing.hash() == event.hash() {
+                RemoteInsert::AlreadyPresent
+            } else {
+                RemoteInsert::Conflict
+            });
+        }
+        if self.hashes.contains_key(&event.hash()) {
+            return Err(ExpectedStorageError::DuplicateHash);
+        }
+        self.hashes.insert(event.hash(), key);
+        self.events.insert(key, event);
+        self.metadata = Some(updated);
+        Ok(RemoteInsert::Inserted)
+    }
+}
+
+fn generated_storage_operations_match_model<F>(mut factory: F, ops: Vec<StorageOp>)
+where
+    F: StorageFactory,
+    <F::Storage as EventStorage>::BackendError: Debug,
+{
+    let (mut storage, _guard) = factory.create();
+    let mut model = StorageModel::default();
+
+    for op in ops {
+        match op {
+            StorageOp::Initialize {
+                actor,
+                seq,
+                lamport,
+            } => {
+                let requested = metadata_for(actor, seq, lamport);
+                let expected = model.metadata.unwrap_or(requested);
+                assert_eq!(storage.initialize_metadata(requested).unwrap(), expected);
+                model.metadata = Some(expected);
+            }
+            StorageOp::Replace {
+                actor,
+                seq,
+                lamport,
+                stale,
+            } => {
+                let updated = metadata_for(actor, seq, lamport);
+                let expected = model.metadata.unwrap_or(updated);
+                let expected_actual = if stale {
+                    expected.with_lamport(LamportCounter::new(expected.lamport().get() + 1))
+                } else {
+                    expected
+                };
+                let result = storage.replace_metadata(expected_actual, updated);
+                if model.metadata == Some(expected_actual) {
+                    result.unwrap();
+                    model.metadata = Some(updated);
+                } else {
+                    assert!(matches!(result, Err(StorageError::MetadataMismatch)));
+                }
+            }
+            StorageOp::AppendLocal {
+                actor,
+                seq,
+                lamport,
+                text,
+                stale,
+                next_lamport,
+            } => {
+                let event = event_for(actor, seq, lamport, text);
+                let expected = model.metadata.unwrap_or_else(|| metadata_for(0, 0, 0));
+                let actual_expected = if stale {
+                    expected.with_lamport(LamportCounter::new(expected.lamport().get() + 1))
+                } else {
+                    expected
+                };
+                let updated = metadata_for(actor, seq, next_lamport).after_local_event(
+                    event.key().seq(),
+                    LamportCounter::new(u64::from(next_lamport)),
+                );
+                match (
+                    model.append_local(actual_expected, event.clone(), updated),
+                    storage.append_local(actual_expected, event, updated),
+                ) {
+                    (Ok(()), Ok(())) => {}
+                    (Err(expected_error), actual) => assert_storage_error(actual, expected_error),
+                    (Ok(()), Err(error)) => {
+                        panic!("storage rejected expected success: {:?}", error)
+                    }
+                }
+            }
+            StorageOp::InsertRemote {
+                actor,
+                seq,
+                lamport,
+                text,
+                next_lamport,
+            } => {
+                let event = event_for(actor, seq, lamport, text);
+                let updated = model
+                    .metadata
+                    .unwrap_or_else(|| metadata_for(0, 0, 0))
+                    .with_lamport(LamportCounter::new(u64::from(next_lamport)));
+                let expected = model.insert_remote(event.clone(), updated);
+                let actual = storage.insert_remote(event, updated);
+                match (expected, actual) {
+                    (Ok(expected), Ok(actual)) => assert_eq!(actual, expected),
+                    (Err(expected_error), actual) => assert!(matches!(
+                        (actual, expected_error),
+                        (
+                            Err(StorageError::MetadataMissing),
+                            ExpectedStorageError::MetadataMissing
+                        ) | (
+                            Err(StorageError::DuplicateHash),
+                            ExpectedStorageError::DuplicateHash
+                        )
+                    )),
+                    (Ok(_), Err(error)) => panic!("storage rejected expected outcome: {:?}", error),
+                }
+            }
+            StorageOp::LookupKey { actor, seq } => {
+                let key =
+                    crate::EventKey::new(actor_for(actor), ActorSeq::new(u64::from(seq)).unwrap());
+                assert_eq!(storage.event(key).unwrap(), model.events.get(&key).cloned());
+            }
+            StorageOp::LookupHash { seed } => {
+                let hash = EventHash::from_bytes([seed; 32]);
+                let expected = model
+                    .hashes
+                    .get(&hash)
+                    .and_then(|key| model.events.get(key))
+                    .cloned();
+                assert_eq!(storage.event_by_hash(hash).unwrap(), expected);
+            }
+            StorageOp::ActorEvents {
+                actor,
+                after,
+                limit,
+            } => {
+                let actor_id = actor_for(actor);
+                let after = after.and_then(|seq| ActorSeq::new(u64::from(seq)));
+                let expected: Vec<_> = model
+                    .events
+                    .iter()
+                    .filter(|(key, _)| key.actor() == actor_id)
+                    .filter(|(key, _)| after.is_none_or(|after| key.seq().get() > after.get()))
+                    .take(usize::from(limit))
+                    .map(|(_, event)| event.clone())
+                    .collect();
+                assert_eq!(
+                    storage
+                        .actor_events(actor_id, after, usize::from(limit))
+                        .unwrap(),
+                    expected
+                );
+            }
+        }
+        assert_eq!(storage.metadata().unwrap(), model.metadata);
+    }
+
+    for (key, event) in &model.events {
+        assert_eq!(storage.event(*key).unwrap().as_ref(), Some(event));
+        assert_eq!(
+            storage.event_by_hash(event.hash()).unwrap().as_ref(),
+            Some(event)
+        );
+    }
+}
