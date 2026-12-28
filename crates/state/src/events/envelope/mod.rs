@@ -1,3 +1,6 @@
+#[cfg(test)]
+mod tests;
+
 use thiserror::Error;
 
 use crate::{ActorId, ActorSeq, EventKey, LamportCounter};

@@ -32,5 +32,6 @@ pub use sqlite_store::{SqliteEventStorage, SqliteStorageError};
 mod storage_contract;
 #[cfg(test)]
 mod test_support;
+
 #[cfg(test)]
 mod tests;
