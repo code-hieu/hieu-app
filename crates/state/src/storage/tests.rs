@@ -58,7 +58,7 @@ fn stored_events_expose_identity_bytes_and_hash() {
     assert_eq!(stored.key(), envelope.event_key());
 }
 
-pub(super) trait StorageFactory {
+pub(crate) trait StorageFactory {
     type Storage: EventStorage;
     type Guard;
 
@@ -239,7 +239,7 @@ where
     );
 }
 
-macro_rules! storage_contract_tests {
+macro_rules! storage_backend_tests {
     ($module:ident, $factory:expr) => {
         mod $module {
             #[test]
@@ -261,6 +261,96 @@ macro_rules! storage_contract_tests {
             fn actor_stream_ordering_filtering_and_limits() {
                 super::actor_streams_are_ordered_filtered_and_limited($factory);
             }
+
+            #[test]
+            fn event_store_local_appends_allocate_contiguous_sequence_and_lamport_values() {
+                crate::storage::event_store::tests::local_appends_allocate_contiguous_sequence_and_lamport_values($factory);
+            }
+
+            #[test]
+            fn event_store_reopen_retains_existing_metadata_and_sequence() {
+                crate::storage::event_store::tests::reopen_retains_existing_metadata_and_sequence($factory);
+            }
+
+            #[test]
+            fn event_store_fork_uses_a_new_actor_and_resets_only_local_sequence() {
+                crate::storage::event_store::tests::fork_uses_a_new_actor_and_resets_only_local_sequence($factory);
+            }
+
+            #[test]
+            fn event_store_exhausted_counters_fail_before_storage_changes() {
+                crate::storage::event_store::tests::exhausted_counters_fail_before_storage_changes($factory);
+            }
+
+            #[test]
+            fn event_store_encoding_failure_does_not_consume_sequence_or_lamport() {
+                crate::storage::event_store::tests::encoding_failure_does_not_consume_sequence_or_lamport($factory);
+            }
+
+            #[test]
+            fn event_store_remote_events_are_inserted_and_advance_lamport_only() {
+                crate::storage::event_store::tests::remote_events_are_inserted_and_advance_lamport_only($factory);
+            }
+
+            #[test]
+            fn event_store_remote_duplicate_and_conflict_leave_metadata_unchanged() {
+                crate::storage::event_store::tests::remote_duplicate_and_conflict_leave_metadata_unchanged($factory);
+            }
+
+            #[test]
+            fn event_store_remote_events_cannot_create_new_local_actor_history() {
+                crate::storage::event_store::tests::remote_events_cannot_create_new_local_actor_history($factory);
+            }
+
+            #[test]
+            fn event_store_remote_events_must_verify_and_decode_before_mutation() {
+                crate::storage::event_store::tests::remote_events_must_verify_and_decode_before_mutation($factory);
+            }
+
+            #[test]
+            fn event_store_stored_local_event_returned_remotely_is_already_present() {
+                crate::storage::event_store::tests::stored_local_event_returned_remotely_is_already_present($factory);
+            }
+
+            #[test]
+            fn event_store_lookups_return_exact_stored_events_or_none() {
+                crate::storage::event_store::tests::lookups_return_exact_stored_events_or_none($factory);
+            }
+
+            #[test]
+            fn event_store_actor_streams_are_ordered_filtered_limited_and_isolated() {
+                crate::storage::event_store::tests::actor_streams_are_ordered_filtered_limited_and_isolated($factory);
+            }
+
+            #[test]
+            fn event_store_fork_rejects_actor_ids_with_existing_events() {
+                crate::storage::event_store::tests::fork_rejects_actor_ids_with_existing_events($factory);
+            }
+
+            #[test]
+            fn event_store_mixed_local_and_remote_activity_preserves_counter_invariants() {
+                crate::storage::event_store::tests::mixed_local_and_remote_activity_preserves_counter_invariants($factory);
+            }
+
+            #[test]
+            fn event_store_failed_operations_do_not_consume_seq_or_advance_lamport() {
+                crate::storage::event_store::tests::failed_operations_do_not_consume_seq_or_advance_lamport($factory);
+            }
+
+            #[test]
+            fn event_store_reopen_preserves_mixed_local_and_remote_history() {
+                crate::storage::event_store::tests::reopen_preserves_mixed_local_and_remote_history($factory);
+            }
+
+            #[test]
+            fn event_store_fork_with_mixed_history_retains_old_events_and_continues_safely() {
+                crate::storage::event_store::tests::fork_with_mixed_history_retains_old_events_and_continues_safely($factory);
+            }
+
+            #[test]
+            fn event_store_lookups_and_streams_agree_after_mixed_operations() {
+                crate::storage::event_store::tests::lookups_and_streams_agree_after_mixed_operations($factory);
+            }
         }
     };
 }
@@ -276,4 +366,4 @@ impl StorageFactory for MemoryFactory {
     }
 }
 
-storage_contract_tests!(memory, super::MemoryFactory);
+storage_backend_tests!(memory, super::MemoryFactory);

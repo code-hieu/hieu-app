@@ -1,8 +1,10 @@
+use std::fmt::Debug;
+
 use super::{EventStore, EventStoreError};
+use crate::storage::tests::StorageFactory;
 use crate::{
     ActorSeq, EventCodecError, EventDescriptor, EventPayload, EventStorage, EventType, EventValue,
-    LamportCounter, MemoryEventStorage, PayloadError, SchemaVersion, decode_event,
-    verify_event_body,
+    LamportCounter, PayloadError, SchemaVersion, decode_event, verify_event_body,
 };
 
 #[derive(Debug, PartialEq, Eq)]
@@ -51,10 +53,15 @@ impl EventPayload for DeepPayload {
     }
 }
 
-#[test]
-fn local_appends_allocate_contiguous_sequence_and_lamport_values() {
+pub(crate) fn local_appends_allocate_contiguous_sequence_and_lamport_values<F: StorageFactory>(
+    mut factory: F,
+) where
+    <F::Storage as EventStorage>::BackendError: Debug,
+{
+    let (storage, _guard) = factory.create();
+
     let actor = crate::ActorId::generate();
-    let mut store = EventStore::open(MemoryEventStorage::new(), actor).unwrap();
+    let mut store = EventStore::open(storage, actor).unwrap();
 
     let first = store.append(&TextPayload("first".to_owned())).unwrap();
     let second = store.append(&TextPayload("second".to_owned())).unwrap();
@@ -78,10 +85,14 @@ fn local_appends_allocate_contiguous_sequence_and_lamport_values() {
     assert_eq!(store.storage().event(second.key()).unwrap(), Some(second));
 }
 
-#[test]
-fn reopen_retains_existing_metadata_and_sequence() {
+pub(crate) fn reopen_retains_existing_metadata_and_sequence<F: StorageFactory>(mut factory: F)
+where
+    <F::Storage as EventStorage>::BackendError: Debug,
+{
+    let (storage, _guard) = factory.create();
+
     let actor = crate::ActorId::generate();
-    let mut store = EventStore::open(MemoryEventStorage::new(), actor).unwrap();
+    let mut store = EventStore::open(storage, actor).unwrap();
     store.append(&TextPayload("first".to_owned())).unwrap();
     let storage = store.into_storage();
 
@@ -93,11 +104,16 @@ fn reopen_retains_existing_metadata_and_sequence() {
     assert_eq!(second.envelope().lamport().get(), 2);
 }
 
-#[test]
-fn fork_uses_a_new_actor_and_resets_only_local_sequence() {
+pub(crate) fn fork_uses_a_new_actor_and_resets_only_local_sequence<F: StorageFactory>(
+    mut factory: F,
+) where
+    <F::Storage as EventStorage>::BackendError: Debug,
+{
+    let (storage, _guard) = factory.create();
+
     let first_actor = crate::ActorId::generate();
     let second_actor = crate::ActorId::generate();
-    let mut store = EventStore::open(MemoryEventStorage::new(), first_actor).unwrap();
+    let mut store = EventStore::open(storage, first_actor).unwrap();
     let old_event = store.append(&TextPayload("old".to_owned())).unwrap();
     let lamport_before = store.metadata().unwrap().lamport();
 
@@ -120,10 +136,14 @@ fn fork_uses_a_new_actor_and_resets_only_local_sequence() {
     );
 }
 
-#[test]
-fn exhausted_counters_fail_before_storage_changes() {
+pub(crate) fn exhausted_counters_fail_before_storage_changes<F: StorageFactory>(mut factory: F)
+where
+    <F::Storage as EventStorage>::BackendError: Debug,
+{
+    let (storage, _guard) = factory.create();
+
     let actor = crate::ActorId::generate();
-    let mut store = EventStore::open(MemoryEventStorage::new(), actor).unwrap();
+    let mut store = EventStore::open(storage, actor).unwrap();
     let current = store.metadata().unwrap();
     let seq_max = ActorSeq::new(u64::MAX).unwrap();
     let updated = current.after_local_event(seq_max, LamportCounter::new(1));
@@ -156,10 +176,15 @@ fn exhausted_counters_fail_before_storage_changes() {
     );
 }
 
-#[test]
-fn encoding_failure_does_not_consume_sequence_or_lamport() {
+pub(crate) fn encoding_failure_does_not_consume_sequence_or_lamport<F: StorageFactory>(
+    mut factory: F,
+) where
+    <F::Storage as EventStorage>::BackendError: Debug,
+{
+    let (storage, _guard) = factory.create();
+
     let actor = crate::ActorId::generate();
-    let mut store = EventStore::open(MemoryEventStorage::new(), actor).unwrap();
+    let mut store = EventStore::open(storage, actor).unwrap();
     let initial = store.metadata().unwrap();
 
     assert!(matches!(
@@ -194,11 +219,15 @@ fn encoded_remote_event(
     crate::encode_event(&envelope).unwrap()
 }
 
-#[test]
-fn remote_events_are_inserted_and_advance_lamport_only() {
+pub(crate) fn remote_events_are_inserted_and_advance_lamport_only<F: StorageFactory>(mut factory: F)
+where
+    <F::Storage as EventStorage>::BackendError: Debug,
+{
+    let (storage, _guard) = factory.create();
+
     let local_actor = crate::ActorId::generate();
     let remote_actor = crate::ActorId::generate();
-    let mut store = EventStore::open(MemoryEventStorage::new(), local_actor).unwrap();
+    let mut store = EventStore::open(storage, local_actor).unwrap();
     let local_event = store.append(&TextPayload("local".to_owned())).unwrap();
     let remote = encoded_remote_event(remote_actor, 1, 5, "remote");
 
@@ -226,11 +255,16 @@ fn remote_events_are_inserted_and_advance_lamport_only() {
     );
 }
 
-#[test]
-fn remote_duplicate_and_conflict_leave_metadata_unchanged() {
+pub(crate) fn remote_duplicate_and_conflict_leave_metadata_unchanged<F: StorageFactory>(
+    mut factory: F,
+) where
+    <F::Storage as EventStorage>::BackendError: Debug,
+{
+    let (storage, _guard) = factory.create();
+
     let local_actor = crate::ActorId::generate();
     let remote_actor = crate::ActorId::generate();
-    let mut store = EventStore::open(MemoryEventStorage::new(), local_actor).unwrap();
+    let mut store = EventStore::open(storage, local_actor).unwrap();
     let remote = encoded_remote_event(remote_actor, 1, 5, "remote");
     store.accept_remote(remote.body(), remote.hash()).unwrap();
     let metadata = store.metadata().unwrap();
@@ -260,10 +294,14 @@ fn remote_duplicate_and_conflict_leave_metadata_unchanged() {
     );
 }
 
-#[test]
-fn remote_events_cannot_create_new_local_actor_history() {
+pub(crate) fn remote_events_cannot_create_new_local_actor_history<F: StorageFactory>(mut factory: F)
+where
+    <F::Storage as EventStorage>::BackendError: Debug,
+{
+    let (storage, _guard) = factory.create();
+
     let local_actor = crate::ActorId::generate();
-    let mut store = EventStore::open(MemoryEventStorage::new(), local_actor).unwrap();
+    let mut store = EventStore::open(storage, local_actor).unwrap();
     let metadata = store.metadata().unwrap();
     let claimed = encoded_remote_event(local_actor, 2, 5, "forged");
 
@@ -281,10 +319,15 @@ fn remote_events_cannot_create_new_local_actor_history() {
     );
 }
 
-#[test]
-fn remote_events_must_verify_and_decode_before_mutation() {
+pub(crate) fn remote_events_must_verify_and_decode_before_mutation<F: StorageFactory>(
+    mut factory: F,
+) where
+    <F::Storage as EventStorage>::BackendError: Debug,
+{
+    let (storage, _guard) = factory.create();
+
     let local_actor = crate::ActorId::generate();
-    let mut store = EventStore::open(MemoryEventStorage::new(), local_actor).unwrap();
+    let mut store = EventStore::open(storage, local_actor).unwrap();
     let metadata = store.metadata().unwrap();
     let remote_actor = crate::ActorId::generate();
     let remote = encoded_remote_event(remote_actor, 1, 5, "remote");
@@ -308,10 +351,15 @@ fn remote_events_must_verify_and_decode_before_mutation() {
     );
 }
 
-#[test]
-fn stored_local_event_returned_remotely_is_already_present() {
+pub(crate) fn stored_local_event_returned_remotely_is_already_present<F: StorageFactory>(
+    mut factory: F,
+) where
+    <F::Storage as EventStorage>::BackendError: Debug,
+{
+    let (storage, _guard) = factory.create();
+
     let actor = crate::ActorId::generate();
-    let mut store = EventStore::open(MemoryEventStorage::new(), actor).unwrap();
+    let mut store = EventStore::open(storage, actor).unwrap();
     let event = store.append(&TextPayload("local".to_owned())).unwrap();
 
     assert!(matches!(
@@ -320,10 +368,14 @@ fn stored_local_event_returned_remotely_is_already_present() {
     ));
 }
 
-#[test]
-fn lookups_return_exact_stored_events_or_none() {
+pub(crate) fn lookups_return_exact_stored_events_or_none<F: StorageFactory>(mut factory: F)
+where
+    <F::Storage as EventStorage>::BackendError: Debug,
+{
+    let (storage, _guard) = factory.create();
+
     let actor = crate::ActorId::generate();
-    let mut store = EventStore::open(MemoryEventStorage::new(), actor).unwrap();
+    let mut store = EventStore::open(storage, actor).unwrap();
     let saved = store.append(&TextPayload("first".to_owned())).unwrap();
 
     assert_eq!(store.event(saved.key()).unwrap(), Some(saved.clone()));
@@ -351,12 +403,17 @@ fn lookups_return_exact_stored_events_or_none() {
     assert_eq!(decoded.hash(), saved.hash());
 }
 
-#[test]
-fn actor_streams_are_ordered_filtered_limited_and_isolated() {
+pub(crate) fn actor_streams_are_ordered_filtered_limited_and_isolated<F: StorageFactory>(
+    mut factory: F,
+) where
+    <F::Storage as EventStorage>::BackendError: Debug,
+{
+    let (storage, _guard) = factory.create();
+
     let local_actor = crate::ActorId::generate();
     let remote_actor = crate::ActorId::generate();
     let other_actor = crate::ActorId::generate();
-    let mut store = EventStore::open(MemoryEventStorage::new(), local_actor).unwrap();
+    let mut store = EventStore::open(storage, local_actor).unwrap();
     store.append(&TextPayload("one".to_owned())).unwrap();
     store.append(&TextPayload("two".to_owned())).unwrap();
 
@@ -399,11 +456,15 @@ fn actor_streams_are_ordered_filtered_limited_and_isolated() {
     );
 }
 
-#[test]
-fn fork_rejects_actor_ids_with_existing_events() {
+pub(crate) fn fork_rejects_actor_ids_with_existing_events<F: StorageFactory>(mut factory: F)
+where
+    <F::Storage as EventStorage>::BackendError: Debug,
+{
+    let (storage, _guard) = factory.create();
+
     let local_actor = crate::ActorId::generate();
     let existing_actor = crate::ActorId::generate();
-    let mut store = EventStore::open(MemoryEventStorage::new(), local_actor).unwrap();
+    let mut store = EventStore::open(storage, local_actor).unwrap();
     let remote = encoded_remote_event(existing_actor, 1, 1, "remote");
     store.accept_remote(remote.body(), remote.hash()).unwrap();
     let metadata = store.metadata().unwrap();
@@ -415,11 +476,16 @@ fn fork_rejects_actor_ids_with_existing_events() {
     assert_eq!(store.metadata().unwrap(), metadata);
 }
 
-#[test]
-fn mixed_local_and_remote_activity_preserves_counter_invariants() {
+pub(crate) fn mixed_local_and_remote_activity_preserves_counter_invariants<F: StorageFactory>(
+    mut factory: F,
+) where
+    <F::Storage as EventStorage>::BackendError: Debug,
+{
+    let (storage, _guard) = factory.create();
+
     let local_actor = crate::ActorId::generate();
     let remote_actor = crate::ActorId::generate();
-    let mut store = EventStore::open(MemoryEventStorage::new(), local_actor).unwrap();
+    let mut store = EventStore::open(storage, local_actor).unwrap();
 
     let first_local = store.append(&TextPayload("local-1".to_owned())).unwrap();
     assert_eq!(
@@ -471,11 +537,16 @@ fn mixed_local_and_remote_activity_preserves_counter_invariants() {
     assert_eq!(store.metadata().unwrap().lamport().get(), 6);
 }
 
-#[test]
-fn failed_operations_do_not_consume_seq_or_advance_lamport() {
+pub(crate) fn failed_operations_do_not_consume_seq_or_advance_lamport<F: StorageFactory>(
+    mut factory: F,
+) where
+    <F::Storage as EventStorage>::BackendError: Debug,
+{
+    let (storage, _guard) = factory.create();
+
     let local_actor = crate::ActorId::generate();
     let remote_actor = crate::ActorId::generate();
-    let mut store = EventStore::open(MemoryEventStorage::new(), local_actor).unwrap();
+    let mut store = EventStore::open(storage, local_actor).unwrap();
     let initial = store.metadata().unwrap();
     let remote = encoded_remote_event(remote_actor, 1, 5, "remote");
 
@@ -528,11 +599,15 @@ fn failed_operations_do_not_consume_seq_or_advance_lamport() {
     assert_eq!(next.envelope().lamport().get(), 6);
 }
 
-#[test]
-fn reopen_preserves_mixed_local_and_remote_history() {
+pub(crate) fn reopen_preserves_mixed_local_and_remote_history<F: StorageFactory>(mut factory: F)
+where
+    <F::Storage as EventStorage>::BackendError: Debug,
+{
+    let (storage, _guard) = factory.create();
+
     let local_actor = crate::ActorId::generate();
     let remote_actor = crate::ActorId::generate();
-    let mut store = EventStore::open(MemoryEventStorage::new(), local_actor).unwrap();
+    let mut store = EventStore::open(storage, local_actor).unwrap();
     let first_local = store.append(&TextPayload("local-1".to_owned())).unwrap();
     let remote = encoded_remote_event(remote_actor, 1, 5, "remote");
     store.accept_remote(remote.body(), remote.hash()).unwrap();
@@ -564,12 +639,17 @@ fn reopen_preserves_mixed_local_and_remote_history() {
     );
 }
 
-#[test]
-fn fork_with_mixed_history_retains_old_events_and_continues_safely() {
+pub(crate) fn fork_with_mixed_history_retains_old_events_and_continues_safely<F: StorageFactory>(
+    mut factory: F,
+) where
+    <F::Storage as EventStorage>::BackendError: Debug,
+{
+    let (storage, _guard) = factory.create();
+
     let old_actor = crate::ActorId::generate();
     let remote_actor = crate::ActorId::generate();
     let new_actor = crate::ActorId::generate();
-    let mut store = EventStore::open(MemoryEventStorage::new(), old_actor).unwrap();
+    let mut store = EventStore::open(storage, old_actor).unwrap();
     let old_event = store.append(&TextPayload("old".to_owned())).unwrap();
     let remote = encoded_remote_event(remote_actor, 1, 5, "remote");
     store.accept_remote(remote.body(), remote.hash()).unwrap();
@@ -604,11 +684,15 @@ fn fork_with_mixed_history_retains_old_events_and_continues_safely() {
     assert_eq!(store.metadata().unwrap(), before);
 }
 
-#[test]
-fn lookups_and_streams_agree_after_mixed_operations() {
+pub(crate) fn lookups_and_streams_agree_after_mixed_operations<F: StorageFactory>(mut factory: F)
+where
+    <F::Storage as EventStorage>::BackendError: Debug,
+{
+    let (storage, _guard) = factory.create();
+
     let local_actor = crate::ActorId::generate();
     let remote_actor = crate::ActorId::generate();
-    let mut store = EventStore::open(MemoryEventStorage::new(), local_actor).unwrap();
+    let mut store = EventStore::open(storage, local_actor).unwrap();
     let local = store.append(&TextPayload("local".to_owned())).unwrap();
     let remote1 = encoded_remote_event(remote_actor, 1, 2, "remote-1");
     let remote2 = encoded_remote_event(remote_actor, 2, 3, "remote-2");

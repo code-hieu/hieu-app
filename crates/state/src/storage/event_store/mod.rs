@@ -9,7 +9,7 @@ use crate::{
 use super::{EventStorage, RemoteInsert, StorageError, StoreMetadata, StoredEvent};
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 
 /// Local event-store coordinator that owns sequence and Lamport allocation.
 pub struct EventStore<S: EventStorage> {
