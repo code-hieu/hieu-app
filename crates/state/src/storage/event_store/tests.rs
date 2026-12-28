@@ -414,3 +414,220 @@ fn fork_rejects_actor_ids_with_existing_events() {
     ));
     assert_eq!(store.metadata().unwrap(), metadata);
 }
+
+#[test]
+fn mixed_local_and_remote_activity_preserves_counter_invariants() {
+    let local_actor = crate::ActorId::generate();
+    let remote_actor = crate::ActorId::generate();
+    let mut store = EventStore::open(MemoryEventStorage::new(), local_actor).unwrap();
+
+    let first_local = store.append(&TextPayload("local-1".to_owned())).unwrap();
+    assert_eq!(
+        (
+            first_local.key().seq().get(),
+            first_local.envelope().lamport().get()
+        ),
+        (1, 1)
+    );
+
+    let high_remote = encoded_remote_event(remote_actor, 1, 5, "remote-high");
+    assert!(matches!(
+        store
+            .accept_remote(high_remote.body(), high_remote.hash())
+            .unwrap(),
+        crate::RemoteInsert::Inserted
+    ));
+    assert_eq!(
+        store.metadata().unwrap().last_local_seq(),
+        Some(ActorSeq::first())
+    );
+    assert_eq!(store.metadata().unwrap().lamport().get(), 5);
+
+    let low_remote = encoded_remote_event(remote_actor, 2, 3, "remote-low");
+    assert!(matches!(
+        store
+            .accept_remote(low_remote.body(), low_remote.hash())
+            .unwrap(),
+        crate::RemoteInsert::Inserted
+    ));
+    assert_eq!(
+        store.metadata().unwrap().last_local_seq(),
+        Some(ActorSeq::first())
+    );
+    assert_eq!(store.metadata().unwrap().lamport().get(), 5);
+
+    let second_local = store.append(&TextPayload("local-2".to_owned())).unwrap();
+    assert_eq!(
+        (
+            second_local.key().seq().get(),
+            second_local.envelope().lamport().get()
+        ),
+        (2, 6)
+    );
+    assert_eq!(
+        store.metadata().unwrap().last_local_seq(),
+        Some(ActorSeq::new(2).unwrap())
+    );
+    assert_eq!(store.metadata().unwrap().lamport().get(), 6);
+}
+
+#[test]
+fn failed_operations_do_not_consume_seq_or_advance_lamport() {
+    let local_actor = crate::ActorId::generate();
+    let remote_actor = crate::ActorId::generate();
+    let mut store = EventStore::open(MemoryEventStorage::new(), local_actor).unwrap();
+    let initial = store.metadata().unwrap();
+    let remote = encoded_remote_event(remote_actor, 1, 5, "remote");
+
+    let wrong_hash = crate::EventHash::from_bytes([0; 32]);
+    assert!(matches!(
+        store.accept_remote(remote.body(), wrong_hash),
+        Err(EventStoreError::Hash(_))
+    ));
+    assert_eq!(store.metadata().unwrap(), initial);
+
+    let invalid_body = [0xffu8];
+    let invalid_hash = crate::hash_event_body(&invalid_body);
+    assert!(matches!(
+        store.accept_remote(&invalid_body, invalid_hash),
+        Err(EventStoreError::Decode(_))
+    ));
+    assert_eq!(store.metadata().unwrap(), initial);
+
+    assert!(matches!(
+        store.accept_remote(remote.body(), remote.hash()).unwrap(),
+        crate::RemoteInsert::Inserted
+    ));
+    let after_remote = store.metadata().unwrap();
+    assert_eq!(after_remote.lamport().get(), 5);
+
+    let conflict = encoded_remote_event(remote_actor, 1, 9, "conflict");
+    assert!(matches!(
+        store
+            .accept_remote(conflict.body(), conflict.hash())
+            .unwrap(),
+        crate::RemoteInsert::Conflict
+    ));
+    assert_eq!(store.metadata().unwrap(), after_remote);
+
+    let forged = encoded_remote_event(local_actor, 2, 9, "forged");
+    assert!(matches!(
+        store.accept_remote(forged.body(), forged.hash()),
+        Err(EventStoreError::LocalActorEvent)
+    ));
+    assert_eq!(store.metadata().unwrap(), after_remote);
+
+    assert!(matches!(
+        store.append(&DeepPayload),
+        Err(EventStoreError::Codec(EventCodecError::DepthLimit { .. }))
+    ));
+    assert_eq!(store.metadata().unwrap(), after_remote);
+
+    let next = store.append(&TextPayload("next".to_owned())).unwrap();
+    assert_eq!(next.key().seq().get(), 1);
+    assert_eq!(next.envelope().lamport().get(), 6);
+}
+
+#[test]
+fn reopen_preserves_mixed_local_and_remote_history() {
+    let local_actor = crate::ActorId::generate();
+    let remote_actor = crate::ActorId::generate();
+    let mut store = EventStore::open(MemoryEventStorage::new(), local_actor).unwrap();
+    let first_local = store.append(&TextPayload("local-1".to_owned())).unwrap();
+    let remote = encoded_remote_event(remote_actor, 1, 5, "remote");
+    store.accept_remote(remote.body(), remote.hash()).unwrap();
+    let second_local = store.append(&TextPayload("local-2".to_owned())).unwrap();
+
+    let storage = store.into_storage();
+    let reopened_actor = crate::ActorId::generate();
+    let reopened = EventStore::open(storage, reopened_actor).unwrap();
+    let metadata = reopened.metadata().unwrap();
+    assert_eq!(metadata.local_actor(), local_actor);
+    assert_eq!(metadata.last_local_seq(), Some(ActorSeq::new(2).unwrap()));
+    assert_eq!(metadata.lamport().get(), 6);
+    assert_eq!(
+        reopened.event(first_local.key()).unwrap(),
+        Some(first_local)
+    );
+    assert_eq!(
+        reopened.event(second_local.key()).unwrap(),
+        Some(second_local)
+    );
+    assert_eq!(
+        reopened
+            .event_by_hash(remote.hash())
+            .unwrap()
+            .unwrap()
+            .key()
+            .actor(),
+        remote_actor
+    );
+}
+
+#[test]
+fn fork_with_mixed_history_retains_old_events_and_continues_safely() {
+    let old_actor = crate::ActorId::generate();
+    let remote_actor = crate::ActorId::generate();
+    let new_actor = crate::ActorId::generate();
+    let mut store = EventStore::open(MemoryEventStorage::new(), old_actor).unwrap();
+    let old_event = store.append(&TextPayload("old".to_owned())).unwrap();
+    let remote = encoded_remote_event(remote_actor, 1, 5, "remote");
+    store.accept_remote(remote.body(), remote.hash()).unwrap();
+
+    store.fork_actor(new_actor).unwrap();
+    let new_event = store.append(&TextPayload("new".to_owned())).unwrap();
+    assert_eq!(new_event.key().actor(), new_actor);
+    assert_eq!(new_event.key().seq().get(), 1);
+    assert_eq!(new_event.envelope().lamport().get(), 6);
+    assert_eq!(store.event(old_event.key()).unwrap(), Some(old_event));
+    assert_eq!(
+        store
+            .event_by_hash(remote.hash())
+            .unwrap()
+            .unwrap()
+            .key()
+            .actor(),
+        remote_actor
+    );
+    assert!(matches!(
+        store.accept_remote(remote.body(), remote.hash()).unwrap(),
+        crate::RemoteInsert::AlreadyPresent
+    ));
+    let conflict = encoded_remote_event(remote_actor, 1, 9, "conflict");
+    let before = store.metadata().unwrap();
+    assert!(matches!(
+        store
+            .accept_remote(conflict.body(), conflict.hash())
+            .unwrap(),
+        crate::RemoteInsert::Conflict
+    ));
+    assert_eq!(store.metadata().unwrap(), before);
+}
+
+#[test]
+fn lookups_and_streams_agree_after_mixed_operations() {
+    let local_actor = crate::ActorId::generate();
+    let remote_actor = crate::ActorId::generate();
+    let mut store = EventStore::open(MemoryEventStorage::new(), local_actor).unwrap();
+    let local = store.append(&TextPayload("local".to_owned())).unwrap();
+    let remote1 = encoded_remote_event(remote_actor, 1, 2, "remote-1");
+    let remote2 = encoded_remote_event(remote_actor, 2, 3, "remote-2");
+    store.accept_remote(remote1.body(), remote1.hash()).unwrap();
+    store.accept_remote(remote2.body(), remote2.hash()).unwrap();
+
+    let stream = store.actor_events(remote_actor, None, 10).unwrap();
+    assert_eq!(stream.len(), 2);
+    for (stored, expected) in stream.iter().zip([&remote1, &remote2]) {
+        assert_eq!(stored.hash(), expected.hash());
+        assert_eq!(store.event(stored.key()).unwrap().as_ref(), Some(stored));
+        assert_eq!(
+            store.event_by_hash(stored.hash()).unwrap().as_ref(),
+            Some(stored)
+        );
+        let decoded = decode_event(stored.body()).unwrap();
+        assert_eq!(decoded.envelope(), stored.envelope());
+        assert_eq!(decoded.hash(), stored.hash());
+        verify_event_body(stored.body(), stored.hash()).unwrap();
+    }
+    assert_eq!(store.event(local.key()).unwrap(), Some(local));
+}
