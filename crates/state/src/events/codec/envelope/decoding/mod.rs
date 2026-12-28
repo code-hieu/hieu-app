@@ -1,40 +1,16 @@
+#[cfg(test)]
+mod tests;
+
 use thiserror::Error;
 
 use crate::{ActorId, ActorSeq, LamportCounter, SchemaVersion};
 
-use super::{
-    EventCodecError, EventEnvelope, EventEnvelopeError, EventHash, EventPayload, EventType,
-    EventTypeError, EventValue, PayloadError, decode_event_value, hash_event_body,
+use super::super::values::{EventCodecError, decode_event_value};
+use super::DecodedEvent;
+use crate::{
+    EventEnvelope, EventEnvelopeError, EventPayload, EventType, EventTypeError, EventValue,
+    PayloadError, hash_event_body,
 };
-
-/// A decoded immutable event and the hash of its canonical body bytes.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct DecodedEvent {
-    envelope: EventEnvelope,
-    hash: EventHash,
-}
-
-impl DecodedEvent {
-    /// Returns the decoded envelope.
-    pub fn envelope(&self) -> &EventEnvelope {
-        &self.envelope
-    }
-
-    /// Returns the content hash computed from the canonical body bytes.
-    pub const fn hash(&self) -> EventHash {
-        self.hash
-    }
-
-    /// Consumes the decoded event and returns its envelope.
-    pub fn into_envelope(self) -> EventEnvelope {
-        self.envelope
-    }
-
-    /// Decodes the payload using a typed payload implementation.
-    pub fn decode_payload<P: EventPayload>(&self) -> Result<P, TypedDecodeError> {
-        decode_payload(&self.envelope)
-    }
-}
 
 /// Decodes canonical CBOR event body bytes and computes their hash.
 pub fn decode_event(bytes: &[u8]) -> Result<DecodedEvent, EventDecodeError> {

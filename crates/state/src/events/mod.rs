@@ -6,8 +6,6 @@
 
 mod codec;
 mod counters;
-mod decoding;
-mod encoding;
 mod envelope;
 mod hash;
 mod identity;
@@ -19,14 +17,11 @@ mod store;
 mod value;
 
 pub use codec::{
-    EventCodecError, MAX_EVENT_VALUE_BYTES, MAX_EVENT_VALUE_DEPTH, decode_event_value,
-    encode_event_value,
+    DecodedEvent, EncodedEvent, EventCodecError, EventDecodeError, MAX_EVENT_VALUE_BYTES,
+    MAX_EVENT_VALUE_DEPTH, TypedDecodeError, decode_event, decode_event_value, decode_payload,
+    encode_event, encode_event_body, encode_event_value,
 };
 pub use counters::{ActorSeq, LamportCounter};
-pub use decoding::{
-    DecodedEvent, EventDecodeError, TypedDecodeError, decode_event, decode_payload,
-};
-pub use encoding::{EncodedEvent, encode_event, encode_event_body};
 pub use envelope::{EventEnvelope, EventEnvelopeError};
 pub use hash::{EventHashError, hash_event_body, verify_event_body};
 pub use identity::{EventHash, EventKey};

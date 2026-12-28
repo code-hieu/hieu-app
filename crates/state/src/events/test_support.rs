@@ -1,6 +1,47 @@
 use proptest::prelude::*;
 
-use super::{EventInteger, EventMap, EventValue};
+use crate::{
+    ActorSeq, EventDescriptor, EventEnvelope, EventInteger, EventMap, EventPayload, EventType,
+    EventValue, LamportCounter, PayloadError, SchemaVersion,
+};
+
+#[derive(Debug, PartialEq, Eq)]
+pub(super) struct TestTextPayload(pub(super) String);
+
+impl EventPayload for TestTextPayload {
+    fn descriptor() -> EventDescriptor {
+        EventDescriptor::new(
+            EventType::new("test.text").unwrap(),
+            SchemaVersion::new(1).unwrap(),
+        )
+    }
+
+    fn to_value(&self) -> EventValue {
+        EventValue::Text(self.0.clone())
+    }
+
+    fn from_value(value: EventValue) -> Result<Self, PayloadError> {
+        match value {
+            EventValue::Text(text) => Ok(Self(text)),
+            _ => Err(PayloadError::new("expected text")),
+        }
+    }
+}
+
+pub(super) fn sample_event_envelope() -> EventEnvelope {
+    let actor = crate::ActorId::from_uuid(uuid::Uuid::from_bytes([
+        0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15,
+    ]));
+    EventEnvelope::new(
+        SchemaVersion::new(1).unwrap(),
+        EventType::new("document.created").unwrap(),
+        actor,
+        ActorSeq::new(2).unwrap(),
+        LamportCounter::new(3),
+        EventValue::Text("hello".to_owned()),
+    )
+    .unwrap()
+}
 
 pub(super) fn text_strategy() -> impl Strategy<Value = String> {
     let character = prop_oneof![

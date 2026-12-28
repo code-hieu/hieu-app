@@ -1,26 +1,9 @@
-use super::{
-    EventCodecError, EventEnvelope, EventHash, EventInteger, EventValue, encode_event_value,
-    hash_event_body,
-};
+#[cfg(test)]
+mod tests;
 
-/// Canonical body bytes and content-addressed hash of an encoded event.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct EncodedEvent {
-    body: Vec<u8>,
-    hash: EventHash,
-}
-
-impl EncodedEvent {
-    /// Returns the canonical CBOR body bytes.
-    pub fn body(&self) -> &[u8] {
-        &self.body
-    }
-
-    /// Returns the event's content hash.
-    pub const fn hash(&self) -> EventHash {
-        self.hash
-    }
-}
+use super::super::values::{EventCodecError, encode_event_value};
+use super::EncodedEvent;
+use crate::{EventEnvelope, EventInteger, EventValue, hash_event_body};
 
 /// Encodes and hashes an event envelope.
 pub fn encode_event(envelope: &EventEnvelope) -> Result<EncodedEvent, EventCodecError> {
