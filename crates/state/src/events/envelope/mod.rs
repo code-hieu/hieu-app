@@ -1,8 +1,12 @@
 use thiserror::Error;
 
-use crate::{
-    ActorId, ActorSeq, EventKey, EventPayload, EventType, EventValue, LamportCounter, SchemaVersion,
-};
+use crate::{ActorId, ActorSeq, EventKey, EventValue, LamportCounter};
+
+mod kind;
+mod payload;
+
+pub use kind::{EventType, EventTypeError, MAX_EVENT_TYPE_LEN, SchemaVersion};
+pub use payload::{EventDescriptor, EventPayload, PayloadError};
 
 /// Immutable content of an event before canonical encoding and hashing.
 #[derive(Debug, Clone, PartialEq, Eq)]

@@ -1,8 +1,12 @@
+#[cfg(test)]
+mod tests;
+
 use std::fmt;
 
 use thiserror::Error;
 
-use super::{EventType, EventValue, SchemaVersion};
+use super::kind::{EventType, SchemaVersion};
+use crate::EventValue;
 
 /// Stable type and payload schema version for an event payload.
 #[derive(Debug, Clone, PartialEq, Eq)]

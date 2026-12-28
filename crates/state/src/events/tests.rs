@@ -1,11 +1,10 @@
 use super::{
     ActorSeq, EventEnvelope, EventEnvelopeError, EventHash, EventHashError, EventInteger, EventKey,
-    EventMap, EventMapError, EventPayload, EventType, EventTypeError, EventValue, LamportCounter,
-    MAX_EVENT_TYPE_LEN, SchemaVersion, StoreMetadata, StoredEvent, encode_event, hash_event_body,
-    verify_event_body,
+    EventMap, EventMapError, EventType, EventValue, LamportCounter, SchemaVersion, StoreMetadata,
+    StoredEvent, encode_event, hash_event_body, verify_event_body,
 };
 
-use super::test_support::{TestTextPayload, sample_event_envelope};
+use super::test_support::sample_event_envelope;
 
 fn text(value: &str) -> EventValue {
     EventValue::Text(value.to_owned())
@@ -87,56 +86,6 @@ fn lamport_clock_ticks_and_observes_without_decreasing() {
 }
 
 #[test]
-fn schema_versions_must_be_positive() {
-    assert_eq!(SchemaVersion::new(0), None);
-    assert_eq!(SchemaVersion::new(1).unwrap().get(), 1);
-    assert_eq!(SchemaVersion::new(u16::MAX).unwrap().get(), u16::MAX);
-}
-
-#[test]
-fn event_type_accepts_only_stable_wire_identifiers() {
-    for valid in [
-        "created",
-        "document.created",
-        "state_v2.document_created",
-        "a.b.c",
-    ] {
-        let event_type = EventType::new(valid).unwrap();
-        assert_eq!(event_type.as_str(), valid);
-        assert_eq!(event_type.to_string(), valid);
-        assert_eq!(valid.parse::<EventType>().unwrap(), event_type);
-    }
-
-    for (invalid, expected) in [
-        ("", EventTypeError::Empty),
-        ("document..created", EventTypeError::InvalidSegment),
-        (".document", EventTypeError::InvalidSegment),
-        ("document.", EventTypeError::InvalidSegment),
-        ("Document.created", EventTypeError::InvalidSegment),
-        ("document-created", EventTypeError::InvalidSegment),
-        ("document.1created", EventTypeError::InvalidSegment),
-        ("document.créé", EventTypeError::InvalidSegment),
-    ] {
-        assert_eq!(EventType::new(invalid), Err(expected), "input: {invalid:?}");
-    }
-
-    let too_long = "a".repeat(MAX_EVENT_TYPE_LEN + 1);
-    assert_eq!(
-        EventType::new(&too_long),
-        Err(EventTypeError::TooLong {
-            limit: MAX_EVENT_TYPE_LEN
-        })
-    );
-    assert!(EventType::new(&"a".repeat(MAX_EVENT_TYPE_LEN)).is_ok());
-}
-
-#[test]
-fn unknown_valid_event_types_are_preserved_verbatim() {
-    let future = EventType::new("future_kind.new_event").unwrap();
-    assert_eq!(future.as_str(), "future_kind.new_event");
-}
-
-#[test]
 fn event_hashes_compare_as_unsigned_bytes_and_format_as_hex() {
     let mut low = [0u8; 32];
     low[31] = 1;
@@ -206,35 +155,6 @@ fn envelopes_reject_zero_lamport_values() {
         EventValue::Null,
     );
     assert_eq!(result, Err(EventEnvelopeError::ZeroLamport));
-}
-
-#[test]
-fn typed_payloads_round_trip_and_construct_envelopes() {
-    let payload = TestTextPayload("hello".to_owned());
-    let actor = crate::ActorId::generate();
-    let seq = ActorSeq::first();
-    let lamport = LamportCounter::new(4);
-    let envelope = EventEnvelope::from_payload(&payload, actor, seq, lamport).unwrap();
-
-    assert_eq!(
-        envelope.event_type().as_str(),
-        TestTextPayload::descriptor().event_type().as_str()
-    );
-    assert_eq!(
-        envelope.schema_version(),
-        TestTextPayload::descriptor().schema_version()
-    );
-    assert_eq!(envelope.payload(), &EventValue::Text("hello".to_owned()));
-    assert_eq!(envelope.event_key(), EventKey::new(actor, seq));
-
-    let value = payload.to_value();
-    assert_eq!(TestTextPayload::from_value(value).unwrap(), payload);
-    assert_eq!(
-        TestTextPayload::from_value(EventValue::Null)
-            .unwrap_err()
-            .reason(),
-        "expected text"
-    );
 }
 
 #[test]
