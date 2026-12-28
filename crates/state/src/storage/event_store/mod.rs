@@ -2,7 +2,8 @@ use thiserror::Error;
 
 use crate::{
     ActorId, ActorSeq, EventCodecError, EventDecodeError, EventEnvelope, EventEnvelopeError,
-    EventHash, EventHashError, EventPayload, decode_event, encode_event, verify_event_body,
+    EventHash, EventHashError, EventKey, EventPayload, decode_event, encode_event,
+    verify_event_body,
 };
 
 use super::{EventStorage, RemoteInsert, StorageError, StoreMetadata, StoredEvent};
@@ -108,6 +109,32 @@ impl<S: EventStorage> EventStore<S> {
         };
         let event = StoredEvent::new(decoded.into_envelope(), body.to_vec(), expected_hash);
         Ok(self.storage.insert_remote(event, updated)?)
+    }
+
+    /// Looks up a stored event by its actor and sequence.
+    pub fn event(
+        &self,
+        key: EventKey,
+    ) -> Result<Option<StoredEvent>, EventStoreError<S::BackendError>> {
+        Ok(self.storage.event(key)?)
+    }
+
+    /// Looks up a stored event by its content hash.
+    pub fn event_by_hash(
+        &self,
+        hash: EventHash,
+    ) -> Result<Option<StoredEvent>, EventStoreError<S::BackendError>> {
+        Ok(self.storage.event_by_hash(hash)?)
+    }
+
+    /// Returns ordered events for one actor, optionally after a sequence.
+    pub fn actor_events(
+        &self,
+        actor: ActorId,
+        after: Option<ActorSeq>,
+        limit: usize,
+    ) -> Result<Vec<StoredEvent>, EventStoreError<S::BackendError>> {
+        Ok(self.storage.actor_events(actor, after, limit)?)
     }
 
     /// Borrows the underlying storage backend.

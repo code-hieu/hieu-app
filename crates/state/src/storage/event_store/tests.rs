@@ -319,3 +319,82 @@ fn stored_local_event_returned_remotely_is_already_present() {
         crate::RemoteInsert::AlreadyPresent
     ));
 }
+
+#[test]
+fn lookups_return_exact_stored_events_or_none() {
+    let actor = crate::ActorId::generate();
+    let mut store = EventStore::open(MemoryEventStorage::new(), actor).unwrap();
+    let saved = store.append(&TextPayload("first".to_owned())).unwrap();
+
+    assert_eq!(store.event(saved.key()).unwrap(), Some(saved.clone()));
+    assert_eq!(
+        store.event_by_hash(saved.hash()).unwrap(),
+        Some(saved.clone())
+    );
+    assert_eq!(
+        store
+            .event(crate::EventKey::new(
+                crate::ActorId::generate(),
+                ActorSeq::first()
+            ))
+            .unwrap(),
+        None
+    );
+    assert_eq!(
+        store
+            .event_by_hash(crate::EventHash::from_bytes([9; 32]))
+            .unwrap(),
+        None
+    );
+    let decoded = crate::decode_event(saved.body()).unwrap();
+    assert_eq!(decoded.envelope(), saved.envelope());
+    assert_eq!(decoded.hash(), saved.hash());
+}
+
+#[test]
+fn actor_streams_are_ordered_filtered_limited_and_isolated() {
+    let local_actor = crate::ActorId::generate();
+    let remote_actor = crate::ActorId::generate();
+    let other_actor = crate::ActorId::generate();
+    let mut store = EventStore::open(MemoryEventStorage::new(), local_actor).unwrap();
+    store.append(&TextPayload("one".to_owned())).unwrap();
+    store.append(&TextPayload("two".to_owned())).unwrap();
+
+    for seq in [3, 1, 2] {
+        let event = encoded_remote_event(remote_actor, seq, 1, &format!("remote-{seq}"));
+        assert!(matches!(
+            store.accept_remote(event.body(), event.hash()).unwrap(),
+            crate::RemoteInsert::Inserted
+        ));
+    }
+
+    let local: Vec<_> = store
+        .actor_events(local_actor, None, 10)
+        .unwrap()
+        .into_iter()
+        .map(|event| event.key().seq().get())
+        .collect();
+    assert_eq!(local, [1, 2]);
+
+    let remote = store.actor_events(remote_actor, None, 10).unwrap();
+    let seqs: Vec<_> = remote.iter().map(|event| event.key().seq().get()).collect();
+    assert_eq!(seqs, [1, 2, 3]);
+
+    let page = store
+        .actor_events(remote_actor, Some(ActorSeq::first()), 1)
+        .unwrap();
+    assert_eq!(page.len(), 1);
+    assert_eq!(page[0].key().seq().get(), 2);
+    assert!(
+        store
+            .actor_events(remote_actor, None, 0)
+            .unwrap()
+            .is_empty()
+    );
+    assert!(
+        store
+            .actor_events(other_actor, None, 10)
+            .unwrap()
+            .is_empty()
+    );
+}
