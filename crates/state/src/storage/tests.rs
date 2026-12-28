@@ -252,6 +252,16 @@ macro_rules! storage_backend_tests {
                 ) {
                     super::generated_storage_operations_match_model($factory, ops);
                 }
+
+                #[test]
+                fn generated_event_store_operations_match_model(
+                    ops in crate::storage::event_store::tests::event_store_op_sequence(),
+                ) {
+                    crate::storage::event_store::tests::generated_event_store_operations_match_model(
+                        $factory,
+                        ops,
+                    );
+                }
             }
 
             #[test]

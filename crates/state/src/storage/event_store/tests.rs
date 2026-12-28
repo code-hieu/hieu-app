@@ -1,5 +1,7 @@
 use std::fmt::Debug;
 
+use proptest::prelude::*;
+
 use super::{EventStore, EventStoreError};
 use crate::storage::tests::StorageFactory;
 use crate::{
@@ -714,4 +716,307 @@ where
         verify_event_body(stored.body(), stored.hash()).unwrap();
     }
     assert_eq!(store.event(local.key()).unwrap(), Some(local));
+}
+
+#[derive(Debug, Clone)]
+pub(crate) enum EventStoreOp {
+    AppendLocal {
+        text: u8,
+    },
+    AcceptRemote {
+        actor: u8,
+        seq: u8,
+        lamport: u8,
+        text: u8,
+    },
+    DuplicateExisting {
+        index: u8,
+    },
+    ConflictExisting {
+        index: u8,
+        lamport: u8,
+        text: u8,
+    },
+    BadHash {
+        actor: u8,
+        seq: u8,
+        lamport: u8,
+        text: u8,
+        hash: u8,
+    },
+    InvalidBytes,
+    Fork {
+        actor: u8,
+    },
+    LookupKey {
+        actor: u8,
+        seq: u8,
+    },
+    LookupHash {
+        seed: u8,
+    },
+    ActorEvents {
+        actor: u8,
+        after: Option<u8>,
+        limit: u8,
+    },
+}
+
+pub(crate) fn event_store_op_sequence() -> impl Strategy<Value = Vec<EventStoreOp>> {
+    let op = prop_oneof![
+        3 => (0u8..=4).prop_map(|text| EventStoreOp::AppendLocal { text }),
+        4 => (0u8..=2, 1u8..=5, 1u8..=6, 0u8..=4).prop_map(|(actor, seq, lamport, text)| EventStoreOp::AcceptRemote { actor, seq, lamport, text }),
+        1 => any::<u8>().prop_map(|index| EventStoreOp::DuplicateExisting { index }),
+        1 => (any::<u8>(), 1u8..=6, 0u8..=4).prop_map(|(index, lamport, text)| EventStoreOp::ConflictExisting { index, lamport, text }),
+        1 => (0u8..=2, 1u8..=5, 1u8..=6, 0u8..=4, any::<u8>()).prop_map(|(actor, seq, lamport, text, hash)| EventStoreOp::BadHash { actor, seq, lamport, text, hash }),
+        1 => Just(EventStoreOp::InvalidBytes),
+        1 => (0u8..=4).prop_map(|actor| EventStoreOp::Fork { actor }),
+        1 => (0u8..=3, 1u8..=5).prop_map(|(actor, seq)| EventStoreOp::LookupKey { actor, seq }),
+        1 => any::<u8>().prop_map(|seed| EventStoreOp::LookupHash { seed }),
+        1 => (0u8..=3, proptest::option::of(0u8..=5), 0u8..=5).prop_map(|(actor, after, limit)| EventStoreOp::ActorEvents { actor, after, limit }),
+    ];
+    proptest::collection::vec(op, 0..=24)
+}
+
+fn actor_for(index: u8) -> crate::ActorId {
+    crate::ActorId::from_uuid(uuid::Uuid::from_bytes([index; 16]))
+}
+
+fn local_event(actor: crate::ActorId, seq: u8, lamport: u8, text: u8) -> crate::StoredEvent {
+    let envelope = crate::EventEnvelope::new(
+        SchemaVersion::new(1).unwrap(),
+        EventType::new("test.text").unwrap(),
+        actor,
+        ActorSeq::new(u64::from(seq)).unwrap(),
+        LamportCounter::new(u64::from(lamport)),
+        EventValue::Text(format!("text-{text}")),
+    )
+    .unwrap();
+    let encoded = crate::encode_event(&envelope).unwrap();
+    crate::StoredEvent::new(envelope, encoded.body().to_vec(), encoded.hash())
+}
+
+fn remote_event(actor: crate::ActorId, seq: u8, lamport: u8, text: u8) -> crate::EncodedEvent {
+    let envelope = crate::EventEnvelope::new(
+        SchemaVersion::new(1).unwrap(),
+        EventType::new("test.remote").unwrap(),
+        actor,
+        ActorSeq::new(u64::from(seq)).unwrap(),
+        LamportCounter::new(u64::from(lamport)),
+        EventValue::Text(format!("remote-{text}")),
+    )
+    .unwrap();
+    crate::encode_event(&envelope).unwrap()
+}
+
+struct EventStoreModel {
+    local_actor: crate::ActorId,
+    last_seq: Option<ActorSeq>,
+    lamport: LamportCounter,
+    events: std::collections::BTreeMap<crate::EventKey, crate::StoredEvent>,
+    hashes: std::collections::HashMap<crate::EventHash, crate::EventKey>,
+}
+
+impl EventStoreModel {
+    fn new(actor: crate::ActorId) -> Self {
+        Self {
+            local_actor: actor,
+            last_seq: None,
+            lamport: LamportCounter::zero(),
+            events: std::collections::BTreeMap::new(),
+            hashes: std::collections::HashMap::new(),
+        }
+    }
+
+    fn next_seq(&self) -> ActorSeq {
+        match self.last_seq {
+            None => ActorSeq::first(),
+            Some(seq) => seq.next().unwrap(),
+        }
+    }
+}
+
+pub(crate) fn generated_event_store_operations_match_model<F>(
+    mut factory: F,
+    ops: Vec<EventStoreOp>,
+) where
+    F: StorageFactory,
+    <F::Storage as EventStorage>::BackendError: Debug,
+{
+    let initial_actor = actor_for(0);
+    let (backend, _guard) = factory.create();
+    let mut store = EventStore::open(backend, initial_actor).unwrap();
+    let mut model = EventStoreModel::new(initial_actor);
+
+    for op in ops {
+        match op {
+            EventStoreOp::AppendLocal { text } => {
+                let seq = model.next_seq();
+                let lamport = model.lamport.get() + 1;
+                let expected = local_event(model.local_actor, seq.get() as u8, lamport as u8, text);
+                let actual = store.append(&TextPayload(format!("text-{text}"))).unwrap();
+                assert_eq!(actual, expected);
+                model.last_seq = Some(seq);
+                model.lamport = LamportCounter::new(lamport);
+                model.hashes.insert(actual.hash(), actual.key());
+                model.events.insert(actual.key(), actual);
+            }
+            EventStoreOp::AcceptRemote {
+                actor,
+                seq,
+                lamport,
+                text,
+            } => {
+                let encoded = remote_event(actor_for(actor), seq, lamport, text);
+                let envelope = crate::decode_event(encoded.body()).unwrap().into_envelope();
+                let key = envelope.event_key();
+                if key.actor() == model.local_actor && !model.events.contains_key(&key) {
+                    assert!(matches!(
+                        store.accept_remote(encoded.body(), encoded.hash()),
+                        Err(EventStoreError::LocalActorEvent)
+                    ));
+                    continue;
+                }
+                let expected = match model.events.get(&key) {
+                    Some(existing) if existing.hash() == encoded.hash() => {
+                        crate::RemoteInsert::AlreadyPresent
+                    }
+                    Some(_) => crate::RemoteInsert::Conflict,
+                    None => {
+                        model.lamport = model.lamport.max(envelope.lamport());
+                        model.hashes.insert(encoded.hash(), key);
+                        model.events.insert(
+                            key,
+                            crate::StoredEvent::new(
+                                envelope,
+                                encoded.body().to_vec(),
+                                encoded.hash(),
+                            ),
+                        );
+                        crate::RemoteInsert::Inserted
+                    }
+                };
+                assert_eq!(
+                    store.accept_remote(encoded.body(), encoded.hash()).unwrap(),
+                    expected
+                );
+            }
+            EventStoreOp::DuplicateExisting { index } => {
+                if let Some(event) = model.events.values().nth(usize::from(index)).cloned() {
+                    assert_eq!(
+                        store.accept_remote(event.body(), event.hash()).unwrap(),
+                        crate::RemoteInsert::AlreadyPresent
+                    );
+                }
+            }
+            EventStoreOp::ConflictExisting {
+                index,
+                lamport,
+                text,
+            } => {
+                let Some((key, _)) = model
+                    .events
+                    .iter()
+                    .nth(usize::from(index))
+                    .map(|(k, v)| (*k, v.clone()))
+                else {
+                    continue;
+                };
+                let encoded = remote_event(key.actor(), key.seq().get() as u8, lamport, text);
+                let existing = model.events.get(&key).unwrap().clone();
+                let expected = if existing.hash() == encoded.hash() {
+                    crate::RemoteInsert::AlreadyPresent
+                } else {
+                    crate::RemoteInsert::Conflict
+                };
+                assert_eq!(
+                    store.accept_remote(encoded.body(), encoded.hash()).unwrap(),
+                    expected
+                );
+            }
+            EventStoreOp::BadHash {
+                actor,
+                seq,
+                lamport,
+                text,
+                hash,
+            } => {
+                let encoded = remote_event(actor_for(actor), seq, lamport, text);
+                let wrong = crate::EventHash::from_bytes([hash; 32]);
+                if wrong != encoded.hash() {
+                    assert!(matches!(
+                        store.accept_remote(encoded.body(), wrong),
+                        Err(EventStoreError::Hash(_))
+                    ));
+                }
+            }
+            EventStoreOp::InvalidBytes => {
+                let body = [0xffu8];
+                let hash = crate::hash_event_body(&body);
+                assert!(matches!(
+                    store.accept_remote(&body, hash),
+                    Err(EventStoreError::Decode(_))
+                ));
+            }
+            EventStoreOp::Fork { actor } => {
+                let new_actor = actor_for(actor);
+                let used = model.events.keys().any(|key| key.actor() == new_actor);
+                if new_actor == model.local_actor {
+                    assert!(matches!(
+                        store.fork_actor(new_actor),
+                        Err(EventStoreError::ActorUnchanged)
+                    ));
+                } else if used {
+                    assert!(matches!(
+                        store.fork_actor(new_actor),
+                        Err(EventStoreError::ActorAlreadyUsed)
+                    ));
+                } else {
+                    store.fork_actor(new_actor).unwrap();
+                    model.local_actor = new_actor;
+                    model.last_seq = None;
+                }
+            }
+            EventStoreOp::LookupKey { actor, seq } => {
+                let key =
+                    crate::EventKey::new(actor_for(actor), ActorSeq::new(u64::from(seq)).unwrap());
+                assert_eq!(store.event(key).unwrap(), model.events.get(&key).cloned());
+            }
+            EventStoreOp::LookupHash { seed } => {
+                let hash = crate::EventHash::from_bytes([seed; 32]);
+                let expected = model
+                    .hashes
+                    .get(&hash)
+                    .and_then(|key| model.events.get(key))
+                    .cloned();
+                assert_eq!(store.event_by_hash(hash).unwrap(), expected);
+            }
+            EventStoreOp::ActorEvents {
+                actor,
+                after,
+                limit,
+            } => {
+                let actor = actor_for(actor);
+                let after = after.and_then(|seq| ActorSeq::new(u64::from(seq)));
+                let expected: Vec<_> = model
+                    .events
+                    .iter()
+                    .filter(|(key, _)| key.actor() == actor)
+                    .filter(|(key, _)| after.is_none_or(|after| key.seq().get() > after.get()))
+                    .take(usize::from(limit))
+                    .map(|(_, event)| event.clone())
+                    .collect();
+                assert_eq!(
+                    store
+                        .actor_events(actor, after, usize::from(limit))
+                        .unwrap(),
+                    expected
+                );
+            }
+        }
+        let metadata = store.metadata().unwrap();
+        assert_eq!(metadata.local_actor(), model.local_actor);
+        assert_eq!(metadata.last_local_seq(), model.last_seq);
+        assert_eq!(metadata.lamport(), model.lamport);
+    }
 }
