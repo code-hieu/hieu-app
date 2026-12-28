@@ -3,6 +3,7 @@
 mod actors;
 mod documents;
 mod events;
+mod storage;
 mod translations;
 
 pub use actors::ActorId;
