@@ -1,3 +1,5 @@
+use thiserror::Error;
+
 use crate::{ActorId, ActorSeq, EventEnvelope, EventHash, EventKey, LamportCounter};
 
 /// Persistent metadata for one local writable event store.
@@ -104,16 +106,31 @@ pub enum RemoteInsert {
     Conflict,
 }
 
+/// Shared behavior errors plus an implementation-specific backend failure.
+#[derive(Debug, PartialEq, Eq, Error)]
+pub enum StorageError<E> {
+    #[error("event store metadata has not been initialized")]
+    MetadataMissing,
+    #[error("event store metadata no longer matches the expected value")]
+    MetadataMismatch,
+    #[error("event key already exists")]
+    DuplicateKey,
+    #[error("event hash already exists under a different key")]
+    DuplicateHash,
+    #[error(transparent)]
+    Backend(E),
+}
+
 /// Storage contract for the event store.
 ///
 /// Mutation methods must apply their event and metadata changes atomically.
 /// Implementations may use internal transactions, but no transaction API is
 /// exposed here. Failed operations must leave storage unchanged.
 pub trait EventStorage {
-    type Error;
+    type BackendError;
 
     /// Reads the store metadata, if initialized.
-    fn metadata(&self) -> Result<Option<StoreMetadata>, Self::Error>;
+    fn metadata(&self) -> Result<Option<StoreMetadata>, StorageError<Self::BackendError>>;
 
     /// Inserts metadata if absent and returns the active metadata.
     ///
@@ -121,14 +138,14 @@ pub trait EventStorage {
     fn initialize_metadata(
         &mut self,
         metadata: StoreMetadata,
-    ) -> Result<StoreMetadata, Self::Error>;
+    ) -> Result<StoreMetadata, StorageError<Self::BackendError>>;
 
     /// Replaces metadata only when it still equals `expected`.
     fn replace_metadata(
         &mut self,
         expected: StoreMetadata,
         updated: StoreMetadata,
-    ) -> Result<(), Self::Error>;
+    ) -> Result<(), StorageError<Self::BackendError>>;
 
     /// Atomically inserts a local event and advances local metadata.
     ///
@@ -138,7 +155,7 @@ pub trait EventStorage {
         expected: StoreMetadata,
         event: StoredEvent,
         updated: StoreMetadata,
-    ) -> Result<(), Self::Error>;
+    ) -> Result<(), StorageError<Self::BackendError>>;
 
     /// Atomically classifies and inserts a remote event.
     ///
@@ -148,13 +165,17 @@ pub trait EventStorage {
         &mut self,
         event: StoredEvent,
         updated: StoreMetadata,
-    ) -> Result<RemoteInsert, Self::Error>;
+    ) -> Result<RemoteInsert, StorageError<Self::BackendError>>;
 
     /// Looks up an event by its author and sequence.
-    fn event(&self, key: EventKey) -> Result<Option<StoredEvent>, Self::Error>;
+    fn event(&self, key: EventKey)
+    -> Result<Option<StoredEvent>, StorageError<Self::BackendError>>;
 
     /// Looks up an event by content hash.
-    fn event_by_hash(&self, hash: EventHash) -> Result<Option<StoredEvent>, Self::Error>;
+    fn event_by_hash(
+        &self,
+        hash: EventHash,
+    ) -> Result<Option<StoredEvent>, StorageError<Self::BackendError>>;
 
     /// Returns events for one actor in ascending sequence order.
     ///
@@ -164,5 +185,5 @@ pub trait EventStorage {
         actor: ActorId,
         after: Option<ActorSeq>,
         limit: usize,
-    ) -> Result<Vec<StoredEvent>, Self::Error>;
+    ) -> Result<Vec<StoredEvent>, StorageError<Self::BackendError>>;
 }

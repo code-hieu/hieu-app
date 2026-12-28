@@ -2,10 +2,9 @@ use super::{
     ActorSeq, DecodedEvent, EventCodecError, EventDecodeError, EventEnvelope, EventEnvelopeError,
     EventHash, EventHashError, EventInteger, EventKey, EventMap, EventMapError, EventPayload,
     EventStorage, EventType, EventTypeError, EventValue, LamportCounter, MAX_EVENT_TYPE_LEN,
-    MAX_EVENT_VALUE_BYTES, MAX_EVENT_VALUE_DEPTH, MemoryEventStorage, MemoryStorageError,
-    RemoteInsert, SchemaVersion, StoreMetadata, StoredEvent, TypedDecodeError, decode_event,
-    decode_event_value, encode_event, encode_event_body, encode_event_value, hash_event_body,
-    verify_event_body,
+    MAX_EVENT_VALUE_BYTES, MAX_EVENT_VALUE_DEPTH, MemoryEventStorage, RemoteInsert, SchemaVersion,
+    StorageError, StoreMetadata, StoredEvent, TypedDecodeError, decode_event, decode_event_value,
+    encode_event, encode_event_body, encode_event_value, hash_event_body, verify_event_body,
 };
 use proptest::prelude::*;
 
@@ -956,7 +955,7 @@ fn memory_metadata_initializes_once_and_replaces_with_expected_value() {
     assert_eq!(storage.initialize_metadata(other).unwrap(), initial);
     assert_eq!(
         storage.replace_metadata(other, other),
-        Err(MemoryStorageError::MetadataMismatch)
+        Err(StorageError::MetadataMismatch)
     );
 
     let seq = ActorSeq::first();
@@ -982,7 +981,7 @@ fn memory_local_append_is_atomic_on_metadata_and_key_checks() {
             event.clone(),
             updated
         ),
-        Err(MemoryStorageError::MetadataMismatch)
+        Err(StorageError::MetadataMismatch)
     );
     assert_eq!(storage.metadata().unwrap(), Some(metadata));
     assert_eq!(storage.event(event.key()).unwrap(), None);
@@ -1000,7 +999,7 @@ fn memory_local_append_is_atomic_on_metadata_and_key_checks() {
     let conflicting = stored_event_for(actor, 1, 2, "different");
     assert_eq!(
         storage.append_local(updated, conflicting, updated),
-        Err(MemoryStorageError::DuplicateKey)
+        Err(StorageError::DuplicateKey)
     );
     assert_eq!(storage.metadata().unwrap(), Some(updated));
     assert_eq!(storage.event(event.key()).unwrap(), Some(event));
@@ -1048,7 +1047,7 @@ fn memory_remote_insert_handles_duplicate_conflict_and_duplicate_hash() {
     );
     assert_eq!(
         storage.insert_remote(same_hash_other_key, updated),
-        Err(MemoryStorageError::DuplicateHash)
+        Err(StorageError::DuplicateHash)
     );
 }
 

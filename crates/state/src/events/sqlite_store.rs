@@ -4,7 +4,7 @@ use thiserror::Error;
 
 use crate::{ActorId, ActorSeq, EventHash, EventKey};
 
-use super::{EventStorage, RemoteInsert, StoreMetadata, StoredEvent};
+use super::{EventStorage, RemoteInsert, StorageError, StoreMetadata, StoredEvent};
 
 /// Placeholder error type for the unimplemented SQLite backend.
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
@@ -20,16 +20,16 @@ pub struct SqliteEventStorage {
 }
 
 impl EventStorage for SqliteEventStorage {
-    type Error = SqliteStorageError;
+    type BackendError = SqliteStorageError;
 
-    fn metadata(&self) -> Result<Option<StoreMetadata>, Self::Error> {
+    fn metadata(&self) -> Result<Option<StoreMetadata>, StorageError<Self::BackendError>> {
         todo!("SQLite event storage is not implemented")
     }
 
     fn initialize_metadata(
         &mut self,
         _metadata: StoreMetadata,
-    ) -> Result<StoreMetadata, Self::Error> {
+    ) -> Result<StoreMetadata, StorageError<Self::BackendError>> {
         todo!("SQLite event storage is not implemented")
     }
 
@@ -37,7 +37,7 @@ impl EventStorage for SqliteEventStorage {
         &mut self,
         _expected: StoreMetadata,
         _updated: StoreMetadata,
-    ) -> Result<(), Self::Error> {
+    ) -> Result<(), StorageError<Self::BackendError>> {
         todo!("SQLite event storage is not implemented")
     }
 
@@ -46,7 +46,7 @@ impl EventStorage for SqliteEventStorage {
         _expected: StoreMetadata,
         _event: StoredEvent,
         _updated: StoreMetadata,
-    ) -> Result<(), Self::Error> {
+    ) -> Result<(), StorageError<Self::BackendError>> {
         todo!("SQLite event storage is not implemented")
     }
 
@@ -54,15 +54,21 @@ impl EventStorage for SqliteEventStorage {
         &mut self,
         _event: StoredEvent,
         _updated: StoreMetadata,
-    ) -> Result<RemoteInsert, Self::Error> {
+    ) -> Result<RemoteInsert, StorageError<Self::BackendError>> {
         todo!("SQLite event storage is not implemented")
     }
 
-    fn event(&self, _key: EventKey) -> Result<Option<StoredEvent>, Self::Error> {
+    fn event(
+        &self,
+        _key: EventKey,
+    ) -> Result<Option<StoredEvent>, StorageError<Self::BackendError>> {
         todo!("SQLite event storage is not implemented")
     }
 
-    fn event_by_hash(&self, _hash: EventHash) -> Result<Option<StoredEvent>, Self::Error> {
+    fn event_by_hash(
+        &self,
+        _hash: EventHash,
+    ) -> Result<Option<StoredEvent>, StorageError<Self::BackendError>> {
         todo!("SQLite event storage is not implemented")
     }
 
@@ -71,7 +77,7 @@ impl EventStorage for SqliteEventStorage {
         _actor: ActorId,
         _after: Option<ActorSeq>,
         _limit: usize,
-    ) -> Result<Vec<StoredEvent>, Self::Error> {
+    ) -> Result<Vec<StoredEvent>, StorageError<Self::BackendError>> {
         todo!("SQLite event storage is not implemented")
     }
 }

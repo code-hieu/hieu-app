@@ -31,10 +31,10 @@ pub use envelope::{EventEnvelope, EventEnvelopeError};
 pub use hash::{EventHashError, hash_event_body, verify_event_body};
 pub use identity::{EventHash, EventKey};
 pub use kind::{EventType, EventTypeError, MAX_EVENT_TYPE_LEN, SchemaVersion};
-pub use memory_store::{MemoryEventStorage, MemoryStorageError};
+pub use memory_store::MemoryEventStorage;
 pub use payload::{EventDescriptor, EventPayload, PayloadError};
 pub use sqlite_store::{SqliteEventStorage, SqliteStorageError};
-pub use store::{EventStorage, RemoteInsert, StoreMetadata, StoredEvent};
+pub use store::{EventStorage, RemoteInsert, StorageError, StoreMetadata, StoredEvent};
 pub use value::{EventInteger, EventMap, EventMapError, EventValue};
 
 #[cfg(test)]

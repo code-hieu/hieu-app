@@ -1,23 +1,8 @@
 use std::collections::{BTreeMap, HashMap};
 
-use thiserror::Error;
-
 use crate::{ActorId, ActorSeq, EventHash, EventKey};
 
-use super::{EventStorage, RemoteInsert, StoreMetadata, StoredEvent};
-
-/// Why a mutation against the in-memory event store was rejected.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]
-pub enum MemoryStorageError {
-    #[error("event store metadata has not been initialized")]
-    MetadataMissing,
-    #[error("event store metadata no longer matches the expected value")]
-    MetadataMismatch,
-    #[error("event key already exists")]
-    DuplicateKey,
-    #[error("event hash already exists under a different key")]
-    DuplicateHash,
-}
+use super::{EventStorage, RemoteInsert, StorageError, StoreMetadata, StoredEvent};
 
 /// In-memory append-only event storage for tests and non-persistent use.
 #[derive(Debug, Default)]
@@ -35,16 +20,16 @@ impl MemoryEventStorage {
 }
 
 impl EventStorage for MemoryEventStorage {
-    type Error = MemoryStorageError;
+    type BackendError = std::convert::Infallible;
 
-    fn metadata(&self) -> Result<Option<StoreMetadata>, Self::Error> {
+    fn metadata(&self) -> Result<Option<StoreMetadata>, StorageError<Self::BackendError>> {
         Ok(self.metadata)
     }
 
     fn initialize_metadata(
         &mut self,
         metadata: StoreMetadata,
-    ) -> Result<StoreMetadata, Self::Error> {
+    ) -> Result<StoreMetadata, StorageError<Self::BackendError>> {
         Ok(*self.metadata.get_or_insert(metadata))
     }
 
@@ -52,9 +37,9 @@ impl EventStorage for MemoryEventStorage {
         &mut self,
         expected: StoreMetadata,
         updated: StoreMetadata,
-    ) -> Result<(), Self::Error> {
+    ) -> Result<(), StorageError<Self::BackendError>> {
         if self.metadata != Some(expected) {
-            return Err(MemoryStorageError::MetadataMismatch);
+            return Err(StorageError::MetadataMismatch);
         }
         self.metadata = Some(updated);
         Ok(())
@@ -65,19 +50,19 @@ impl EventStorage for MemoryEventStorage {
         expected: StoreMetadata,
         event: StoredEvent,
         updated: StoreMetadata,
-    ) -> Result<(), Self::Error> {
+    ) -> Result<(), StorageError<Self::BackendError>> {
         if self.metadata.is_none() {
-            return Err(MemoryStorageError::MetadataMissing);
+            return Err(StorageError::MetadataMissing);
         }
         if self.metadata != Some(expected) {
-            return Err(MemoryStorageError::MetadataMismatch);
+            return Err(StorageError::MetadataMismatch);
         }
         let key = event.key();
         if self.events.contains_key(&key) {
-            return Err(MemoryStorageError::DuplicateKey);
+            return Err(StorageError::DuplicateKey);
         }
         if self.hash_index.contains_key(&event.hash()) {
-            return Err(MemoryStorageError::DuplicateHash);
+            return Err(StorageError::DuplicateHash);
         }
         self.hash_index.insert(event.hash(), key);
         self.events.insert(key, event);
@@ -89,9 +74,9 @@ impl EventStorage for MemoryEventStorage {
         &mut self,
         event: StoredEvent,
         updated: StoreMetadata,
-    ) -> Result<RemoteInsert, Self::Error> {
+    ) -> Result<RemoteInsert, StorageError<Self::BackendError>> {
         if self.metadata.is_none() {
-            return Err(MemoryStorageError::MetadataMissing);
+            return Err(StorageError::MetadataMissing);
         }
         let key = event.key();
         if let Some(existing) = self.events.get(&key) {
@@ -102,7 +87,7 @@ impl EventStorage for MemoryEventStorage {
             });
         }
         if self.hash_index.contains_key(&event.hash()) {
-            return Err(MemoryStorageError::DuplicateHash);
+            return Err(StorageError::DuplicateHash);
         }
         self.hash_index.insert(event.hash(), key);
         self.events.insert(key, event);
@@ -110,11 +95,17 @@ impl EventStorage for MemoryEventStorage {
         Ok(RemoteInsert::Inserted)
     }
 
-    fn event(&self, key: EventKey) -> Result<Option<StoredEvent>, Self::Error> {
+    fn event(
+        &self,
+        key: EventKey,
+    ) -> Result<Option<StoredEvent>, StorageError<Self::BackendError>> {
         Ok(self.events.get(&key).cloned())
     }
 
-    fn event_by_hash(&self, hash: EventHash) -> Result<Option<StoredEvent>, Self::Error> {
+    fn event_by_hash(
+        &self,
+        hash: EventHash,
+    ) -> Result<Option<StoredEvent>, StorageError<Self::BackendError>> {
         Ok(self
             .hash_index
             .get(&hash)
@@ -127,7 +118,7 @@ impl EventStorage for MemoryEventStorage {
         actor: ActorId,
         after: Option<ActorSeq>,
         limit: usize,
-    ) -> Result<Vec<StoredEvent>, Self::Error> {
+    ) -> Result<Vec<StoredEvent>, StorageError<Self::BackendError>> {
         if limit == 0 {
             return Ok(Vec::new());
         }
