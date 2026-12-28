@@ -1,4 +1,4 @@
-use crate::events::test_support::TestTextPayload;
+use crate::events::tests::TestTextPayload;
 use crate::{ActorSeq, EventEnvelope, EventKey, EventPayload, EventValue, LamportCounter};
 
 #[test]

@@ -1,4 +1,4 @@
-use crate::events::test_support::TestTextPayload;
+use crate::events::tests::TestTextPayload;
 use crate::{
     ActorSeq, EventDecodeError, EventEnvelope, EventInteger, EventType, EventTypeError, EventValue,
     LamportCounter, SchemaVersion, TypedDecodeError, decode_event, encode_event,

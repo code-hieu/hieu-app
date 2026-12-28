@@ -4,7 +4,7 @@ use super::{
     EventCodecError, MAX_EVENT_VALUE_BYTES, MAX_EVENT_VALUE_DEPTH, decode_event_value,
     encode_event_value,
 };
-use crate::events::test_support::value_strategy;
+use crate::events::tests::value_strategy;
 use crate::{EventInteger, EventMap, EventValue};
 
 fn assert_encoding(value: EventValue, expected: &[u8]) {

@@ -1,4 +1,4 @@
-use crate::events::test_support::sample_event_envelope;
+use crate::events::tests::sample_event_envelope;
 use crate::{decode_event, encode_event};
 
 #[test]

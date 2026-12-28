@@ -1,4 +1,4 @@
-use crate::events::test_support::sample_event_envelope;
+use crate::events::tests::sample_event_envelope;
 use crate::{EventHash, EventHashError, encode_event, hash_event_body, verify_event_body};
 
 #[test]

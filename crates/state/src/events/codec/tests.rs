@@ -1,6 +1,6 @@
 use proptest::prelude::*;
 
-use crate::events::test_support::value_strategy;
+use crate::events::tests::value_strategy;
 use crate::{
     ActorSeq, EventEnvelope, EventType, LamportCounter, SchemaVersion, decode_event, encode_event,
     verify_event_body,
