@@ -1,8 +1,8 @@
 use std::fmt::Debug;
 
 use super::{
-    ActorSeq, EventEnvelope, EventInteger, EventStorage, EventType, EventValue, LamportCounter,
-    RemoteInsert, SchemaVersion, StorageError, StoreMetadata, StoredEvent, encode_event,
+    ActorSeq, EventEnvelope, EventStorage, EventType, EventValue, LamportCounter, RemoteInsert,
+    SchemaVersion, StorageError, StoreMetadata, StoredEvent, encode_event,
 };
 
 pub(super) trait StorageFactory {

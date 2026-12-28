@@ -40,4 +40,6 @@ pub use value::{EventInteger, EventMap, EventMapError, EventValue};
 #[cfg(test)]
 mod storage_contract;
 #[cfg(test)]
+mod test_support;
+#[cfg(test)]
 mod tests;

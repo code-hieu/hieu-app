@@ -1,3 +1,8 @@
+//! Canonical CBOR encoding and strict decoding for restricted event values.
+
+#[cfg(test)]
+mod tests;
+
 use ciborium::Value;
 use thiserror::Error;
 
