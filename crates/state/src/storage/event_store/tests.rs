@@ -398,3 +398,19 @@ fn actor_streams_are_ordered_filtered_limited_and_isolated() {
             .is_empty()
     );
 }
+
+#[test]
+fn fork_rejects_actor_ids_with_existing_events() {
+    let local_actor = crate::ActorId::generate();
+    let existing_actor = crate::ActorId::generate();
+    let mut store = EventStore::open(MemoryEventStorage::new(), local_actor).unwrap();
+    let remote = encoded_remote_event(existing_actor, 1, 1, "remote");
+    store.accept_remote(remote.body(), remote.hash()).unwrap();
+    let metadata = store.metadata().unwrap();
+
+    assert!(matches!(
+        store.fork_actor(existing_actor),
+        Err(EventStoreError::ActorAlreadyUsed)
+    ));
+    assert_eq!(store.metadata().unwrap(), metadata);
+}

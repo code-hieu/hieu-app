@@ -47,6 +47,9 @@ impl<S: EventStorage> EventStore<S> {
         if current.local_actor() == new_actor {
             return Err(EventStoreError::ActorUnchanged);
         }
+        if !self.storage.actor_events(new_actor, None, 1)?.is_empty() {
+            return Err(EventStoreError::ActorAlreadyUsed);
+        }
         let updated = current.forked(new_actor);
         self.storage.replace_metadata(current, updated)?;
         Ok(())
@@ -163,6 +166,8 @@ pub enum EventStoreError<E> {
     LamportExhausted,
     #[error("fork must select a different actor ID")]
     ActorUnchanged,
+    #[error("fork actor ID already has stored events")]
+    ActorAlreadyUsed,
     #[error("event is not canonical or its hash does not match")]
     Hash(#[from] EventHashError),
     #[error("event body could not be decoded: {0}")]
