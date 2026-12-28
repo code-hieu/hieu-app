@@ -3,9 +3,11 @@
 #[cfg(test)]
 mod tests;
 
+mod event_store;
 mod memory_store;
 mod sqlite_store;
 
+pub use event_store::{EventStore, EventStoreError};
 pub use memory_store::MemoryEventStorage;
 pub use sqlite_store::{SqliteEventStorage, SqliteStorageError};
 

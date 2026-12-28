@@ -17,6 +17,6 @@ pub use events::{
     encode_event_body, encode_event_value, hash_event_body, verify_event_body,
 };
 pub use storage::{
-    EventStorage, MemoryEventStorage, RemoteInsert, SqliteEventStorage, SqliteStorageError,
-    StorageError, StoreMetadata, StoredEvent,
+    EventStorage, EventStore, EventStoreError, MemoryEventStorage, RemoteInsert,
+    SqliteEventStorage, SqliteStorageError, StorageError, StoreMetadata, StoredEvent,
 };
