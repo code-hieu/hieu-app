@@ -31,4 +31,8 @@ fn lamport_clock_ticks_and_observes_without_decreasing() {
     let mut maximum = LamportCounter::new(i64::MAX as u64).unwrap();
     assert_eq!(maximum.tick(), None);
     assert_eq!(maximum.get(), i64::MAX as u64);
+
+    let mut penultimate = LamportCounter::new(i64::MAX as u64 - 1).unwrap();
+    assert_eq!(penultimate.tick(), Some(maximum));
+    assert_eq!(penultimate.tick(), None);
 }
