@@ -304,6 +304,17 @@ fn rejects_invalid_cfi_syntax() {
 }
 
 #[test]
+fn rejects_character_offset_without_content_path() {
+    assert!(matches!(
+        EpubCfi::parse("epubcfi(/6/1:0)"),
+        Err(CfiParseError::Invalid {
+            reason: "character offset without content path",
+            ..
+        })
+    ));
+}
+
+#[test]
 fn reports_unsupported_cfi_features() {
     for (input, feature) in [
         ("epubcfi(/6/4!/4/2/1~1.5)", "temporal CFI offset"),
