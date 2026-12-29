@@ -136,3 +136,89 @@ fn corrupt_metadata_rows_are_rejected() {
         ));
     }
 }
+
+#[test]
+fn actor_and_hash_helpers_round_trip_and_reject_bad_widths() {
+    let actor = actor_from_bytes([4; 16]);
+    assert_eq!(encode_actor_id(actor).to_vec(), vec![4; 16]);
+    assert_eq!(decode_actor_id(&[4; 16], "actor").unwrap(), actor);
+    assert!(matches!(
+        decode_actor_id(&[4; 15], "actor"),
+        Err(SqliteStorageError::CorruptData(_))
+    ));
+
+    let hash = crate::EventHash::from_bytes([7; 32]);
+    assert_eq!(encode_event_hash(hash).to_vec(), vec![7; 32]);
+    assert_eq!(decode_event_hash(&[7; 32], "hash").unwrap(), hash);
+    assert!(matches!(
+        decode_event_hash(&[7; 31], "hash"),
+        Err(SqliteStorageError::CorruptData(_))
+    ));
+}
+
+#[test]
+fn counter_helpers_accept_only_signed_64_bit_ranges() {
+    let seq = ActorSeq::new(17).unwrap();
+    assert_eq!(encode_actor_seq(seq), 17);
+    assert_eq!(decode_actor_seq(17, "seq").unwrap(), seq);
+    assert!(matches!(
+        decode_actor_seq(0, "seq"),
+        Err(SqliteStorageError::CorruptData(_))
+    ));
+    assert!(matches!(
+        decode_actor_seq(-1, "seq"),
+        Err(SqliteStorageError::CorruptData(_))
+    ));
+
+    let lamport = LamportCounter::new(23).unwrap();
+    assert_eq!(encode_lamport(lamport), 23);
+    assert_eq!(decode_lamport(23, "lamport").unwrap(), lamport);
+    assert!(matches!(
+        decode_lamport(-1, "lamport"),
+        Err(SqliteStorageError::CorruptData(_))
+    ));
+}
+
+#[test]
+fn event_rows_round_trip_and_validate_their_body_hash_and_key() {
+    let actor = actor_from_bytes([5; 16]);
+    let envelope = crate::EventEnvelope::new(
+        crate::SchemaVersion::new(1).unwrap(),
+        crate::EventType::new("test.row").unwrap(),
+        actor,
+        ActorSeq::new(7).unwrap(),
+        LamportCounter::new(9).unwrap(),
+        crate::EventValue::Text("hello".to_owned()),
+    )
+    .unwrap();
+    let encoded = crate::encode_event(&envelope).unwrap();
+    let event = crate::StoredEvent::new(envelope, encoded.body().to_vec(), encoded.hash());
+    let row = SqliteEventRow::from_event(&event);
+
+    assert_eq!(row.actor_id, vec![5; 16]);
+    assert_eq!(row.seq, 7);
+    assert_eq!(row.hash, encoded.hash().as_bytes().to_vec());
+    assert_eq!(row.body, encoded.body());
+    assert_eq!(row.clone().into_event().unwrap(), event);
+
+    let mut bad_body = row.clone();
+    bad_body.body[0] ^= 1;
+    assert!(matches!(
+        bad_body.into_event(),
+        Err(SqliteStorageError::CorruptData(_))
+    ));
+
+    let mut bad_hash = row.clone();
+    bad_hash.hash[0] ^= 1;
+    assert!(matches!(
+        bad_hash.into_event(),
+        Err(SqliteStorageError::CorruptData(_))
+    ));
+
+    let mut bad_key = row;
+    bad_key.seq += 1;
+    assert!(matches!(
+        bad_key.into_event(),
+        Err(SqliteStorageError::CorruptData(_))
+    ));
+}
