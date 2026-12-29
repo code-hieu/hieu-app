@@ -375,6 +375,29 @@ pub(crate) fn cfi_location(
 }
 
 #[test]
+fn same_source_piece_compares_range_parent_package_steps() {
+    let range = |source, offset| EpubLocation {
+        source_utf16_offset: offset,
+        cfi: EpubCfi::parse(source).unwrap(),
+    };
+    let first = range("epubcfi(/6/2!/2/2,/1:1,/3:4)", 1);
+    let same_parent = range("epubcfi(/6/2!/2/4,/1:2,/3:5)", 2);
+    let other_parent = range("epubcfi(/6/4!/2/2,/1:1,/3:4)", 3);
+    let point = cfi_location(
+        vec![test_step(6), test_step(2)],
+        vec![test_step(2)],
+        Some(0),
+        4,
+    );
+
+    assert!(first.same_source_piece(&same_parent));
+    assert!(same_parent.same_source_piece(&first));
+    assert!(!first.same_source_piece(&other_parent));
+    assert!(!first.same_source_piece(&point));
+    assert!(!point.same_source_piece(&first));
+}
+
+#[test]
 fn location_ordering_uses_piece_offset_primarily() {
     let package = vec![test_step(6), test_step(2)];
     let earlier = cfi_location(package.clone(), vec![test_step(4)], Some(99), 10);
