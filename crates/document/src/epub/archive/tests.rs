@@ -11,7 +11,7 @@ fn step(index: u32, id: Option<&str>) -> Step {
 }
 use crate::LanguageTag;
 
-use super::{Archive, Entries, EpubError, SpineLookup, package_path, resolve_path};
+use super::{Archive, Entries, EpubError, SpineLookup, package_path, parse_xml, resolve_path};
 
 const CONTAINER: &str = r#"<container xmlns="urn:oasis:names:tc:opendocument:xmlns:container">
     <rootfiles><rootfile full-path="OPS/package/book.opf" media-type="application/oebps-package+xml"/></rootfiles>
@@ -320,6 +320,24 @@ fn find_spine_matches_optional_id_assertions() {
         archive.find_spine(&mismatch),
         SpineLookup::AssertionMismatch
     ));
+}
+
+#[test]
+fn parse_xml_accepts_legacy_doctypes_after_prolog_events() {
+    for prefix in [
+        r#"<?xml version="1.0"?>"#,
+        "<!-- comment -->",
+        "<?processing instruction?>",
+        "\n  ",
+    ] {
+        let document = format!(
+            r#"{prefix}<!DOCTYPE html SYSTEM "http://example.com/xhtml.dtd"><html><body>A &amp; B</body></html>"#
+        );
+        assert!(
+            parse_xml("chapter.xhtml", &document).is_ok(),
+            "expected prolog {prefix:?} before a legacy DOCTYPE to be accepted",
+        );
+    }
 }
 
 #[test]
