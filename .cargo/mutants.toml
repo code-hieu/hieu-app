@@ -67,4 +67,13 @@ exclude_re = [
     'crates/state/src/events/codec/values/mod.rs:118:90: replace \+ with \* in decode_event_value',
     'crates/state/src/events/codec/values/mod.rs:159:51: replace \+ with \* in from_cbor',
     'crates/state/src/events/codec/values/mod.rs:169:58: replace \+ with \* in from_cbor',
+
+    # accept_remote: when the incoming lamport equals the current clock,
+    # with_lamport assigns the same value, so metadata is unchanged.
+    'crates/state/src/storage/event_store/mod.rs:108:55: replace > with >= in EventStore<S>::accept_remote',
+
+    # Display implementations only affect formatted error/version strings, not
+    # validation, storage, or codec behavior.
+    'crates/state/src/events/envelope/kind/mod.rs:17:9: replace <impl fmt::Display for SchemaVersion>::fmt',
+    'crates/state/src/events/envelope/payload/mod.rs:75:9: replace <impl fmt::Display for PayloadError>::fmt',
 ]
