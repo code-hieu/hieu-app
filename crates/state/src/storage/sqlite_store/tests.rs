@@ -1,6 +1,7 @@
 #![allow(clippy::redundant_field_names)]
 
 use super::*;
+use crate::{EventEnvelope, EventType, EventValue, SchemaVersion, StoredEvent, encode_event};
 
 use diesel::sql_types::{BigInt, Text};
 use diesel::{QueryableByName, RunQueryDsl, sql_query};
@@ -257,4 +258,142 @@ fn metadata_replacement_requires_the_expected_value() {
 
     storage.replace_metadata(initial, updated).unwrap();
     assert_eq!(storage.metadata().unwrap(), Some(updated));
+}
+
+fn event_count(storage: &mut SqliteEventStorage) -> i64 {
+    sql_query("SELECT COUNT(*) AS count FROM events")
+        .get_result::<CountRow>(&mut storage.connection)
+        .unwrap()
+        .count
+}
+
+fn stored_event(actor: crate::ActorId, seq: u64, lamport: u64, text: &str) -> StoredEvent {
+    let envelope = EventEnvelope::new(
+        SchemaVersion::new(1).unwrap(),
+        EventType::new("test.sqlite").unwrap(),
+        actor,
+        ActorSeq::new(seq).unwrap(),
+        LamportCounter::new(lamport).unwrap(),
+        EventValue::Text(text.to_owned()),
+    )
+    .unwrap();
+    let encoded = encode_event(&envelope).unwrap();
+    StoredEvent::new(envelope, encoded.body().to_vec(), encoded.hash())
+}
+
+#[test]
+fn local_append_is_atomic_and_classifies_failures() {
+    let mut storage = SqliteEventStorage::open_in_memory().unwrap();
+    let actor = actor_from_bytes([1; 16]);
+    let metadata = crate::StoreMetadata::new(actor);
+    storage.initialize_metadata(metadata).unwrap();
+    let event = stored_event(actor, 1, 1, "first");
+    let updated = metadata.after_local_event(ActorSeq::first(), LamportCounter::new(1).unwrap());
+
+    let stale = metadata.with_lamport(LamportCounter::new(7).unwrap());
+    assert!(matches!(
+        storage.append_local(stale, event.clone(), updated),
+        Err(StorageError::MetadataMismatch)
+    ));
+    assert_eq!(event_count(&mut storage), 0);
+
+    storage
+        .append_local(metadata, event.clone(), updated)
+        .unwrap();
+    assert_eq!(storage.metadata().unwrap(), Some(updated));
+    assert_eq!(event_count(&mut storage), 1);
+
+    let same_key = stored_event(actor, 1, 2, "different");
+    assert!(matches!(
+        storage.append_local(updated, same_key, updated),
+        Err(StorageError::DuplicateKey)
+    ));
+    assert_eq!(event_count(&mut storage), 1);
+    assert_eq!(storage.metadata().unwrap(), Some(updated));
+
+    let other_actor = actor_from_bytes([2; 16]);
+    let same_hash_other_key = StoredEvent::new(
+        EventEnvelope::new(
+            SchemaVersion::new(1).unwrap(),
+            EventType::new("test.sqlite").unwrap(),
+            other_actor,
+            ActorSeq::new(1).unwrap(),
+            LamportCounter::new(1).unwrap(),
+            EventValue::Text("first".to_owned()),
+        )
+        .unwrap(),
+        event.body().to_vec(),
+        event.hash(),
+    );
+    assert!(matches!(
+        storage.append_local(updated, same_hash_other_key, updated),
+        Err(StorageError::DuplicateHash)
+    ));
+    assert_eq!(event_count(&mut storage), 1);
+}
+
+#[test]
+fn remote_insert_is_atomic_and_updates_metadata_only_on_insert() {
+    let mut storage = SqliteEventStorage::open_in_memory().unwrap();
+    let local_actor = actor_from_bytes([1; 16]);
+    let remote_actor = actor_from_bytes([2; 16]);
+    let metadata = crate::StoreMetadata::new(local_actor);
+    storage.initialize_metadata(metadata).unwrap();
+
+    let remote = stored_event(remote_actor, 2, 5, "remote");
+    let updated = metadata.with_lamport(LamportCounter::new(5).unwrap());
+    assert_eq!(
+        storage.insert_remote(remote.clone(), updated).unwrap(),
+        RemoteInsert::Inserted
+    );
+    assert_eq!(storage.metadata().unwrap(), Some(updated));
+    assert_eq!(event_count(&mut storage), 1);
+
+    let later_update = metadata.with_lamport(LamportCounter::new(99).unwrap());
+    assert_eq!(
+        storage.insert_remote(remote.clone(), later_update).unwrap(),
+        RemoteInsert::AlreadyPresent
+    );
+    assert_eq!(storage.metadata().unwrap(), Some(updated));
+    assert_eq!(event_count(&mut storage), 1);
+
+    let conflict = stored_event(remote_actor, 2, 6, "conflict");
+    assert_eq!(
+        storage.insert_remote(conflict, later_update).unwrap(),
+        RemoteInsert::Conflict
+    );
+    assert_eq!(storage.metadata().unwrap(), Some(updated));
+    assert_eq!(event_count(&mut storage), 1);
+
+    let same_hash_other_key = StoredEvent::new(
+        EventEnvelope::new(
+            SchemaVersion::new(1).unwrap(),
+            EventType::new("test.sqlite").unwrap(),
+            actor_from_bytes([3; 16]),
+            ActorSeq::new(1).unwrap(),
+            LamportCounter::new(1).unwrap(),
+            EventValue::Text("remote".to_owned()),
+        )
+        .unwrap(),
+        remote.body().to_vec(),
+        remote.hash(),
+    );
+    assert!(matches!(
+        storage.insert_remote(same_hash_other_key, later_update),
+        Err(StorageError::DuplicateHash)
+    ));
+    assert_eq!(event_count(&mut storage), 1);
+}
+
+#[test]
+fn append_requires_initialized_metadata() {
+    let mut storage = SqliteEventStorage::open_in_memory().unwrap();
+    let actor = actor_from_bytes([1; 16]);
+    let metadata = crate::StoreMetadata::new(actor);
+    let event = stored_event(actor, 1, 1, "first");
+    assert!(matches!(
+        storage.append_local(metadata, event, metadata),
+        Err(StorageError::MetadataMissing)
+    ));
+    assert_eq!(event_count(&mut storage), 0);
 }

@@ -15,7 +15,7 @@ use thiserror::Error;
 
 use crate::{ActorId, ActorSeq, EventHash, EventKey, LamportCounter, decode_event};
 
-use self::schema::event_store_metadata;
+use self::schema::{event_store_metadata, events};
 
 use crate::storage::{EventStorage, RemoteInsert, StorageError, StoreMetadata, StoredEvent};
 
@@ -208,6 +208,30 @@ fn write_metadata(
     Ok(())
 }
 
+fn existing_event_hash(
+    connection: &mut SqliteConnection,
+    actor_id: &[u8],
+    seq: i64,
+) -> Result<Option<Vec<u8>>, diesel::result::Error> {
+    events::table
+        .select(events::hash)
+        .filter(events::actor_id.eq(actor_id))
+        .filter(events::seq.eq(seq))
+        .first::<Vec<u8>>(connection)
+        .optional()
+}
+
+fn existing_hash_key(
+    connection: &mut SqliteConnection,
+    hash: &[u8],
+) -> Result<Option<(Vec<u8>, i64)>, diesel::result::Error> {
+    events::table
+        .select((events::actor_id, events::seq))
+        .filter(events::hash.eq(hash))
+        .first::<(Vec<u8>, i64)>(connection)
+        .optional()
+}
+
 /// SQLite-backed event storage.
 pub struct SqliteEventStorage {
     connection: SqliteConnection,
@@ -284,19 +308,85 @@ impl EventStorage for SqliteEventStorage {
 
     fn append_local(
         &mut self,
-        _expected: StoreMetadata,
-        _event: StoredEvent,
-        _updated: StoreMetadata,
+        expected: StoreMetadata,
+        event: StoredEvent,
+        updated: StoreMetadata,
     ) -> Result<(), StorageError<Self::BackendError>> {
-        todo!("SQLite event storage is not implemented")
+        self.connection.transaction(
+            |connection| -> Result<(), StorageError<SqliteStorageError>> {
+                let current = read_metadata(connection)?;
+                if current.is_none() {
+                    return Err(StorageError::MetadataMissing);
+                }
+                if current != Some(expected) {
+                    return Err(StorageError::MetadataMismatch);
+                }
+
+                let key = event.key();
+                let actor_id = encode_actor_id(key.actor()).to_vec();
+                let seq = encode_actor_seq(key.seq());
+                if existing_event_hash(connection, &actor_id, seq)?.is_some() {
+                    return Err(StorageError::DuplicateKey);
+                }
+                let hash = encode_event_hash(event.hash()).to_vec();
+                if existing_hash_key(connection, &hash)?.is_some() {
+                    return Err(StorageError::DuplicateHash);
+                }
+
+                let row = SqliteEventRow::from_event(&event);
+                diesel::insert_into(events::table)
+                    .values((
+                        events::actor_id.eq(row.actor_id),
+                        events::seq.eq(row.seq),
+                        events::hash.eq(row.hash),
+                        events::body.eq(row.body),
+                    ))
+                    .execute(connection)?;
+                write_metadata(connection, &updated)?;
+                Ok(())
+            },
+        )
     }
 
     fn insert_remote(
         &mut self,
-        _event: StoredEvent,
-        _updated: StoreMetadata,
+        event: StoredEvent,
+        updated: StoreMetadata,
     ) -> Result<RemoteInsert, StorageError<Self::BackendError>> {
-        todo!("SQLite event storage is not implemented")
+        self.connection.transaction(
+            |connection| -> Result<RemoteInsert, StorageError<SqliteStorageError>> {
+                if read_metadata(connection)?.is_none() {
+                    return Err(StorageError::MetadataMissing);
+                }
+
+                let key = event.key();
+                let actor_id = encode_actor_id(key.actor()).to_vec();
+                let seq = encode_actor_seq(key.seq());
+                let hash = encode_event_hash(event.hash()).to_vec();
+                if let Some(existing_hash) = existing_event_hash(connection, &actor_id, seq)? {
+                    return Ok(if existing_hash == hash {
+                        RemoteInsert::AlreadyPresent
+                    } else {
+                        RemoteInsert::Conflict
+                    });
+                }
+                if existing_hash_key(connection, &hash)?.is_some() {
+                    return Err(StorageError::DuplicateHash);
+                }
+
+                let row = SqliteEventRow::from_event(&event);
+                diesel::insert_into(events::table)
+                    .values((
+                        events::actor_id.eq(row.actor_id),
+                        events::seq.eq(row.seq),
+                        events::hash.eq(row.hash),
+                        events::body.eq(row.body),
+                    ))
+                    .execute(connection)?;
+                write_metadata(connection, &updated)?;
+                Ok(RemoteInsert::Inserted)
+            },
+        )
     }
 
     fn event(
