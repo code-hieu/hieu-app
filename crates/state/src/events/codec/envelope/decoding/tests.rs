@@ -84,9 +84,13 @@ fn decoding_rejects_invalid_envelope_shapes_and_fields() {
 fn typed_payload_decoding_preserves_unknown_events_and_versions() {
     let payload = TestTextPayload("hello".to_owned());
     let actor = crate::ActorId::generate();
-    let registered =
-        EventEnvelope::from_payload(&payload, actor, ActorSeq::first(), LamportCounter::new(1))
-            .unwrap();
+    let registered = EventEnvelope::from_payload(
+        &payload,
+        actor,
+        ActorSeq::first(),
+        LamportCounter::new(1).unwrap(),
+    )
+    .unwrap();
     let encoded = encode_event(&registered).unwrap();
     let decoded = decode_event(encoded.body()).unwrap();
     assert_eq!(
@@ -99,7 +103,7 @@ fn typed_payload_decoding_preserves_unknown_events_and_versions() {
         EventType::new("future.event").unwrap(),
         actor,
         ActorSeq::first(),
-        LamportCounter::new(1),
+        LamportCounter::new(1).unwrap(),
         EventValue::Null,
     )
     .unwrap();
@@ -117,7 +121,7 @@ fn typed_payload_decoding_preserves_unknown_events_and_versions() {
         EventType::new("test.text").unwrap(),
         actor,
         ActorSeq::first(),
-        LamportCounter::new(1),
+        LamportCounter::new(1).unwrap(),
         EventValue::Text("hello".to_owned()),
     )
     .unwrap();
@@ -132,7 +136,7 @@ fn typed_payload_decoding_preserves_unknown_events_and_versions() {
         EventType::new("test.text").unwrap(),
         actor,
         ActorSeq::first(),
-        LamportCounter::new(1),
+        LamportCounter::new(1).unwrap(),
         EventValue::Null,
     )
     .unwrap();

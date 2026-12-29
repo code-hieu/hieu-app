@@ -57,7 +57,7 @@ pub fn decode_event(bytes: &[u8]) -> Result<DecodedEvent, EventDecodeError> {
         EventValue::Integer(integer) => integer
             .as_u64()
             .filter(|&value| value != 0)
-            .map(LamportCounter::new)
+            .and_then(LamportCounter::new)
             .ok_or(EventDecodeError::InvalidLamport)?,
         _ => return Err(EventDecodeError::InvalidField("lamport")),
     };

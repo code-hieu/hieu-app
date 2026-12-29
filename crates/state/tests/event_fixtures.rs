@@ -79,7 +79,7 @@ fn fixed_envelope<P: EventPayload>(payload: &P) -> EventEnvelope {
             0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15,
         ])),
         ActorSeq::new(2).unwrap(),
-        LamportCounter::new(3),
+        LamportCounter::new(3).unwrap(),
     )
     .unwrap()
 }
@@ -266,7 +266,7 @@ fn fixture_fails_typed_decoding_for_wrong_descriptor_or_payload() {
             0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15,
         ])),
         ActorSeq::new(2).unwrap(),
-        LamportCounter::new(3),
+        LamportCounter::new(3).unwrap(),
         EventValue::Null,
     )
     .unwrap();

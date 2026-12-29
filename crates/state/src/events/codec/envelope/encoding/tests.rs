@@ -13,7 +13,7 @@ fn event_bodies_use_the_fixed_six_element_array() {
         EventType::new("document.created").unwrap(),
         actor,
         ActorSeq::new(2).unwrap(),
-        LamportCounter::new(3),
+        LamportCounter::new(3).unwrap(),
         EventValue::Text("hello".to_owned()),
     )
     .unwrap();

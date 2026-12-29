@@ -12,7 +12,7 @@ use diesel::sqlite::SqliteConnection;
 use diesel_migrations::{EmbeddedMigrations, MigrationHarness, embed_migrations};
 use thiserror::Error;
 
-use crate::{ActorId, ActorSeq, EventHash, EventKey};
+use crate::{ActorId, ActorSeq, EventHash, EventKey, LamportCounter};
 
 use crate::storage::{EventStorage, RemoteInsert, StorageError, StoreMetadata, StoredEvent};
 
@@ -31,6 +31,60 @@ pub enum SqliteStorageError {
     InvalidPath(String),
     #[error("corrupt event store data: {0}")]
     CorruptData(String),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct SqliteMetadataRow {
+    local_actor: Vec<u8>,
+    last_local_seq: Option<i64>,
+    lamport: i64,
+}
+
+impl SqliteMetadataRow {
+    fn from_metadata(metadata: &StoreMetadata) -> Self {
+        Self {
+            local_actor: metadata.local_actor().as_uuid().into_bytes().to_vec(),
+            last_local_seq: metadata
+                .last_local_seq()
+                .map(|seq| i64::try_from(seq.get()).expect("actor sequence is capped at i64::MAX")),
+            lamport: i64::try_from(metadata.lamport().get())
+                .expect("Lamport counter is capped at i64::MAX"),
+        }
+    }
+
+    fn into_metadata(self) -> Result<StoreMetadata, SqliteStorageError> {
+        let local_actor = ActorId::from_uuid(uuid::Uuid::from_bytes(decode_array::<16>(
+            &self.local_actor,
+            "local_actor",
+        )?));
+        let last_local_seq = match self.last_local_seq {
+            Some(value) if value <= 0 => {
+                return Err(SqliteStorageError::CorruptData(
+                    "last_local_seq must be positive".to_owned(),
+                ));
+            }
+            Some(value) => Some(ActorSeq::new(value as u64).ok_or_else(|| {
+                SqliteStorageError::CorruptData("invalid last_local_seq".to_owned())
+            })?),
+            None => None,
+        };
+        let lamport = u64::try_from(self.lamport).map_err(|_| {
+            SqliteStorageError::CorruptData("lamport must be nonnegative".to_owned())
+        })?;
+        let lamport = LamportCounter::new(lamport)
+            .ok_or_else(|| SqliteStorageError::CorruptData("lamport is out of range".to_owned()))?;
+        let metadata = StoreMetadata::new(local_actor);
+        Ok(match last_local_seq {
+            Some(seq) => metadata.after_local_event(seq, lamport),
+            None => metadata.with_lamport(lamport),
+        })
+    }
+}
+
+fn decode_array<const N: usize>(bytes: &[u8], field: &str) -> Result<[u8; N], SqliteStorageError> {
+    bytes.try_into().map_err(|_| {
+        SqliteStorageError::CorruptData(format!("{field} expected {N} bytes, got {}", bytes.len()))
+    })
 }
 
 /// SQLite-backed event storage.

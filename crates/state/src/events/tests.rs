@@ -37,7 +37,7 @@ pub(super) fn sample_event_envelope() -> EventEnvelope {
         EventType::new("document.created").unwrap(),
         actor,
         ActorSeq::new(2).unwrap(),
-        LamportCounter::new(3),
+        LamportCounter::new(3).unwrap(),
         EventValue::Text("hello".to_owned()),
     )
     .unwrap()

@@ -16,7 +16,7 @@ fn sample_event_envelope() -> EventEnvelope {
         EventType::new("document.created").unwrap(),
         actor,
         ActorSeq::new(2).unwrap(),
-        LamportCounter::new(3),
+        LamportCounter::new(3).unwrap(),
         EventValue::Text("hello".to_owned()),
     )
     .unwrap()
@@ -31,10 +31,10 @@ fn store_metadata_tracks_local_sequence_lamport_and_forking() {
     assert_eq!(initial.lamport(), LamportCounter::zero());
 
     let seq = ActorSeq::new(5).unwrap();
-    let lamport = LamportCounter::new(9);
+    let lamport = LamportCounter::new(9).unwrap();
     let updated = initial
         .after_local_event(seq, lamport)
-        .with_lamport(LamportCounter::new(11));
+        .with_lamport(LamportCounter::new(11).unwrap());
     assert_eq!(updated.local_actor(), actor);
     assert_eq!(updated.last_local_seq(), Some(seq));
     assert_eq!(updated.lamport().get(), 11);
@@ -72,7 +72,7 @@ fn stored_event_for(actor: crate::ActorId, seq: u64, lamport: u64, text: &str) -
         EventType::new("test.event").unwrap(),
         actor,
         ActorSeq::new(seq).unwrap(),
-        LamportCounter::new(lamport),
+        LamportCounter::new(lamport).unwrap(),
         EventValue::Text(text.to_owned()),
     )
     .unwrap();
@@ -100,7 +100,7 @@ where
     ));
 
     let seq = ActorSeq::first();
-    let lamport = LamportCounter::new(4);
+    let lamport = LamportCounter::new(4).unwrap();
     let updated = initial.after_local_event(seq, lamport);
     storage.replace_metadata(initial, updated).unwrap();
     assert_eq!(storage.metadata().unwrap(), Some(updated));
@@ -117,11 +117,11 @@ where
     storage.initialize_metadata(metadata).unwrap();
     let event = stored_event_for(actor, 1, 1, "first");
     let seq = ActorSeq::new(1).unwrap();
-    let updated = metadata.after_local_event(seq, LamportCounter::new(1));
+    let updated = metadata.after_local_event(seq, LamportCounter::new(1).unwrap());
 
     assert!(matches!(
         storage.append_local(
-            metadata.after_local_event(seq, LamportCounter::new(0)),
+            metadata.after_local_event(seq, LamportCounter::new(0).unwrap()),
             event.clone(),
             updated
         ),
@@ -161,14 +161,14 @@ where
 
     let remote_actor = crate::ActorId::generate();
     let remote = stored_event_for(remote_actor, 2, 5, "remote");
-    let updated = metadata.with_lamport(LamportCounter::new(5));
+    let updated = metadata.with_lamport(LamportCounter::new(5).unwrap());
     assert!(matches!(
         storage.insert_remote(remote.clone(), updated).unwrap(),
         RemoteInsert::Inserted
     ));
     assert_eq!(storage.metadata().unwrap(), Some(updated));
 
-    let duplicate_update = metadata.with_lamport(LamportCounter::new(99));
+    let duplicate_update = metadata.with_lamport(LamportCounter::new(99).unwrap());
     assert!(matches!(
         storage
             .insert_remote(remote.clone(), duplicate_update)
@@ -487,12 +487,12 @@ fn actor_for(index: u8) -> crate::ActorId {
 }
 
 fn metadata_for(actor: u8, seq: u8, lamport: u8) -> StoreMetadata {
-    let mut metadata =
-        StoreMetadata::new(actor_for(actor)).with_lamport(LamportCounter::new(u64::from(lamport)));
+    let mut metadata = StoreMetadata::new(actor_for(actor))
+        .with_lamport(LamportCounter::new(u64::from(lamport)).unwrap());
     if seq != 0 {
         metadata = metadata.after_local_event(
             ActorSeq::new(u64::from(seq)).unwrap(),
-            LamportCounter::new(u64::from(lamport)),
+            LamportCounter::new(u64::from(lamport)).unwrap(),
         );
     }
     metadata
@@ -615,7 +615,8 @@ where
                 let updated = metadata_for(actor, seq, lamport);
                 let expected = model.metadata.unwrap_or(updated);
                 let expected_actual = if stale {
-                    expected.with_lamport(LamportCounter::new(expected.lamport().get() + 1))
+                    expected
+                        .with_lamport(LamportCounter::new(expected.lamport().get() + 1).unwrap())
                 } else {
                     expected
                 };
@@ -638,13 +639,14 @@ where
                 let event = event_for(actor, seq, lamport, text);
                 let expected = model.metadata.unwrap_or_else(|| metadata_for(0, 0, 0));
                 let actual_expected = if stale {
-                    expected.with_lamport(LamportCounter::new(expected.lamport().get() + 1))
+                    expected
+                        .with_lamport(LamportCounter::new(expected.lamport().get() + 1).unwrap())
                 } else {
                     expected
                 };
                 let updated = metadata_for(actor, seq, next_lamport).after_local_event(
                     event.key().seq(),
-                    LamportCounter::new(u64::from(next_lamport)),
+                    LamportCounter::new(u64::from(next_lamport)).unwrap(),
                 );
                 match (
                     model.append_local(actual_expected, event.clone(), updated),
@@ -668,7 +670,7 @@ where
                 let updated = model
                     .metadata
                     .unwrap_or_else(|| metadata_for(0, 0, 0))
-                    .with_lamport(LamportCounter::new(u64::from(next_lamport)));
+                    .with_lamport(LamportCounter::new(u64::from(next_lamport)).unwrap());
                 let expected = model.insert_remote(event.clone(), updated);
                 let actual = storage.insert_remote(event, updated);
                 match (expected, actual) {

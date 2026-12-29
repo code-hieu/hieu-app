@@ -74,3 +74,65 @@ fn invalid_database_path_is_reported_as_a_connection_error() {
         Err(SqliteStorageError::Connection(_))
     ));
 }
+
+fn actor_from_bytes(bytes: [u8; 16]) -> crate::ActorId {
+    crate::ActorId::from_uuid(uuid::Uuid::from_bytes(bytes))
+}
+
+#[test]
+fn metadata_rows_encode_and_decode_without_a_local_sequence() {
+    let actor = actor_from_bytes([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]);
+    let metadata = crate::StoreMetadata::new(actor).with_lamport(LamportCounter::new(42).unwrap());
+    let row = SqliteMetadataRow::from_metadata(&metadata);
+
+    assert_eq!(row.local_actor, (0u8..16).collect::<Vec<_>>());
+    assert_eq!(row.last_local_seq, None);
+    assert_eq!(row.lamport, 42);
+    assert_eq!(row.into_metadata().unwrap(), metadata);
+}
+
+#[test]
+fn metadata_rows_preserve_signed_integer_counter_values() {
+    let actor = actor_from_bytes([9; 16]);
+    let seq = ActorSeq::new(0x0102_0304_0506_0708).unwrap();
+    let lamport = LamportCounter::new(0x1112_1314_1516_1718).unwrap();
+    let metadata = crate::StoreMetadata::new(actor).after_local_event(seq, lamport);
+    let row = SqliteMetadataRow::from_metadata(&metadata);
+
+    assert_eq!(row.last_local_seq, Some(0x0102_0304_0506_0708));
+    assert_eq!(row.lamport, 0x1112_1314_1516_1718);
+    assert_eq!(row.into_metadata().unwrap(), metadata);
+}
+
+#[test]
+fn corrupt_metadata_rows_are_rejected() {
+    let valid_actor = vec![0; 16];
+
+    for row in [
+        SqliteMetadataRow {
+            local_actor: vec![0; 15],
+            last_local_seq: Some(1),
+            lamport: 0,
+        },
+        SqliteMetadataRow {
+            local_actor: valid_actor.clone(),
+            last_local_seq: Some(0),
+            lamport: 0,
+        },
+        SqliteMetadataRow {
+            local_actor: valid_actor.clone(),
+            last_local_seq: Some(-1),
+            lamport: 0,
+        },
+        SqliteMetadataRow {
+            local_actor: valid_actor,
+            last_local_seq: Some(1),
+            lamport: -1,
+        },
+    ] {
+        assert!(matches!(
+            row.into_metadata(),
+            Err(SqliteStorageError::CorruptData(_))
+        ));
+    }
+}

@@ -1,6 +1,8 @@
 #[cfg(test)]
 mod tests;
 
+const MAX_COUNTER: u64 = i64::MAX as u64;
+
 /// Positive, contiguous position of an event in one actor's stream.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct ActorSeq(u64);
@@ -8,7 +10,11 @@ pub struct ActorSeq(u64);
 impl ActorSeq {
     /// Creates a sequence number, rejecting zero.
     pub const fn new(value: u64) -> Option<Self> {
-        if value == 0 { None } else { Some(Self(value)) }
+        if value == 0 || value > MAX_COUNTER {
+            None
+        } else {
+            Some(Self(value))
+        }
     }
 
     /// The first sequence number, one.
@@ -24,8 +30,8 @@ impl ActorSeq {
     /// Returns the next sequence, or `None` on overflow.
     pub const fn next(self) -> Option<Self> {
         match self.0.checked_add(1) {
-            Some(value) => Some(Self(value)),
-            None => None,
+            Some(value) if value <= MAX_COUNTER => Some(Self(value)),
+            _ => None,
         }
     }
 }
@@ -40,9 +46,13 @@ impl LamportCounter {
         Self(0)
     }
 
-    /// Creates a counter with the given value.
-    pub const fn new(value: u64) -> Self {
-        Self(value)
+    /// Creates a counter, rejecting values above `i64::MAX`.
+    pub const fn new(value: u64) -> Option<Self> {
+        if value > MAX_COUNTER {
+            None
+        } else {
+            Some(Self(value))
+        }
     }
 
     /// Returns the numeric value.
@@ -53,6 +63,9 @@ impl LamportCounter {
     /// Advances the clock and returns its new value, or `None` on overflow.
     pub fn tick(&mut self) -> Option<Self> {
         let next = self.0.checked_add(1)?;
+        if next > MAX_COUNTER {
+            return None;
+        }
         self.0 = next;
         Some(*self)
     }

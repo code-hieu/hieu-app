@@ -7,7 +7,7 @@ use super::{
 fn envelopes_expose_typed_fields_and_derive_their_key() {
     let actor = crate::ActorId::generate();
     let seq = ActorSeq::new(3).unwrap();
-    let lamport = LamportCounter::new(9);
+    let lamport = LamportCounter::new(9).unwrap();
     let event_type = EventType::new("document.created").unwrap();
     let schema_version = SchemaVersion::new(1).unwrap();
     let payload = EventValue::Map(EventMap::new([]).unwrap());

@@ -6,7 +6,7 @@ fn typed_payloads_round_trip_and_construct_envelopes() {
     let payload = TestTextPayload("hello".to_owned());
     let actor = crate::ActorId::generate();
     let seq = ActorSeq::first();
-    let lamport = LamportCounter::new(4);
+    let lamport = LamportCounter::new(4).unwrap();
     let envelope = EventEnvelope::from_payload(&payload, actor, seq, lamport).unwrap();
 
     assert_eq!(

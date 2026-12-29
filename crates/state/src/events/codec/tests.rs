@@ -21,8 +21,8 @@ fn envelope_strategy() -> impl Strategy<Value = EventEnvelope> {
         1u16..u16::MAX,
         event_type_strategy(),
         any::<[u8; 16]>(),
-        1u64..u64::MAX,
-        1u64..u64::MAX,
+        1u64..=(i64::MAX as u64),
+        1u64..=(i64::MAX as u64),
         value_strategy(),
     )
         .prop_map(|(schema, event_type, actor, seq, lamport, payload)| {
@@ -31,7 +31,7 @@ fn envelope_strategy() -> impl Strategy<Value = EventEnvelope> {
                 event_type,
                 crate::ActorId::from_uuid(uuid::Uuid::from_bytes(actor)),
                 ActorSeq::new(seq).unwrap(),
-                LamportCounter::new(lamport),
+                LamportCounter::new(lamport).unwrap(),
                 payload,
             )
             .unwrap()
@@ -67,7 +67,7 @@ proptest! {
         let alt_actor = crate::ActorId::from_uuid(uuid::Uuid::from_bytes(alt_actor));
         let schema = SchemaVersion::new(envelope.schema_version().get() + 1).unwrap();
         let seq = envelope.seq().next().unwrap();
-        let lamport = LamportCounter::new(envelope.lamport().get() + 1);
+        let lamport = LamportCounter::new(envelope.lamport().get() + 1).unwrap();
         let variants = [
             EventEnvelope::new(
                 schema, envelope.event_type().clone(), envelope.actor_id(),

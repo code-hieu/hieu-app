@@ -147,8 +147,8 @@ where
     let actor = crate::ActorId::generate();
     let mut store = EventStore::open(storage, actor).unwrap();
     let current = store.metadata().unwrap();
-    let seq_max = ActorSeq::new(u64::MAX).unwrap();
-    let updated = current.after_local_event(seq_max, LamportCounter::new(1));
+    let seq_max = ActorSeq::new(i64::MAX as u64).unwrap();
+    let updated = current.after_local_event(seq_max, LamportCounter::new(1).unwrap());
     store.storage.replace_metadata(current, updated).unwrap();
 
     assert!(matches!(
@@ -158,8 +158,10 @@ where
     assert_eq!(store.metadata().unwrap(), updated);
 
     let current = store.metadata().unwrap();
-    let max_lamport =
-        current.after_local_event(ActorSeq::new(1).unwrap(), LamportCounter::new(u64::MAX));
+    let max_lamport = current.after_local_event(
+        ActorSeq::new(1).unwrap(),
+        LamportCounter::new(i64::MAX as u64).unwrap(),
+    );
     store
         .storage
         .replace_metadata(current, max_lamport)
@@ -214,7 +216,7 @@ fn encoded_remote_event(
         EventType::new("test.remote").unwrap(),
         actor,
         ActorSeq::new(seq).unwrap(),
-        LamportCounter::new(lamport),
+        LamportCounter::new(lamport).unwrap(),
         EventValue::Text(text.to_owned()),
     )
     .unwrap();
@@ -788,7 +790,7 @@ fn local_event(actor: crate::ActorId, seq: u8, lamport: u8, text: u8) -> crate::
         EventType::new("test.text").unwrap(),
         actor,
         ActorSeq::new(u64::from(seq)).unwrap(),
-        LamportCounter::new(u64::from(lamport)),
+        LamportCounter::new(u64::from(lamport)).unwrap(),
         EventValue::Text(format!("text-{text}")),
     )
     .unwrap();
@@ -802,7 +804,7 @@ fn remote_event(actor: crate::ActorId, seq: u8, lamport: u8, text: u8) -> crate:
         EventType::new("test.remote").unwrap(),
         actor,
         ActorSeq::new(u64::from(seq)).unwrap(),
-        LamportCounter::new(u64::from(lamport)),
+        LamportCounter::new(u64::from(lamport)).unwrap(),
         EventValue::Text(format!("remote-{text}")),
     )
     .unwrap();
@@ -857,7 +859,7 @@ pub(crate) fn generated_event_store_operations_match_model<F>(
                 let actual = store.append(&TextPayload(format!("text-{text}"))).unwrap();
                 assert_eq!(actual, expected);
                 model.last_seq = Some(seq);
-                model.lamport = LamportCounter::new(lamport);
+                model.lamport = LamportCounter::new(lamport).unwrap();
                 model.hashes.insert(actual.hash(), actual.key());
                 model.events.insert(actual.key(), actual);
             }

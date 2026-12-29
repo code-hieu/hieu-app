@@ -10,7 +10,8 @@ fn actor_sequences_start_at_one_and_increment_without_wrapping() {
         seq = seq.next().unwrap();
         assert_eq!(seq.get(), expected);
     }
-    assert_eq!(ActorSeq::new(u64::MAX).unwrap().next(), None);
+    assert_eq!(ActorSeq::new(i64::MAX as u64 + 1), None);
+    assert_eq!(ActorSeq::new(i64::MAX as u64).unwrap().next(), None);
 }
 
 #[test]
@@ -20,13 +21,14 @@ fn lamport_clock_ticks_and_observes_without_decreasing() {
     assert_eq!(clock.tick().unwrap().get(), 1);
     assert_eq!(clock.tick().unwrap().get(), 2);
 
-    clock.observe(LamportCounter::new(7));
+    clock.observe(LamportCounter::new(7).unwrap());
     assert_eq!(clock.get(), 7);
-    clock.observe(LamportCounter::new(3));
+    clock.observe(LamportCounter::new(3).unwrap());
     assert_eq!(clock.get(), 7);
     assert_eq!(clock.tick().unwrap().get(), 8);
 
-    let mut maximum = LamportCounter::new(u64::MAX);
+    assert_eq!(LamportCounter::new(i64::MAX as u64 + 1), None);
+    let mut maximum = LamportCounter::new(i64::MAX as u64).unwrap();
     assert_eq!(maximum.tick(), None);
-    assert_eq!(maximum.get(), u64::MAX);
+    assert_eq!(maximum.get(), i64::MAX as u64);
 }
