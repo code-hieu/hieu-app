@@ -114,11 +114,17 @@ where
     let (mut storage, _guard) = factory.create();
     let actor = crate::ActorId::generate();
     let metadata = StoreMetadata::new(actor);
-    storage.initialize_metadata(metadata).unwrap();
     let event = stored_event_for(actor, 1, 1, "first");
     let seq = ActorSeq::new(1).unwrap();
     let updated = metadata.after_local_event(seq, LamportCounter::new(1).unwrap());
 
+    assert!(matches!(
+        storage.append_local(metadata, event.clone(), updated),
+        Err(StorageError::MetadataMissing)
+    ));
+    assert_eq!(storage.event(event.key()).unwrap(), None);
+
+    storage.initialize_metadata(metadata).unwrap();
     assert!(matches!(
         storage.append_local(
             metadata.after_local_event(seq, LamportCounter::new(0).unwrap()),
@@ -144,6 +150,20 @@ where
     assert!(matches!(
         storage.append_local(updated, conflicting, updated),
         Err(StorageError::DuplicateKey)
+    ));
+    assert_eq!(storage.metadata().unwrap(), Some(updated));
+    assert_eq!(storage.event(event.key()).unwrap(), Some(event.clone()));
+
+    let same_hash_other_key = StoredEvent::new(
+        stored_event_for(crate::ActorId::generate(), 1, 1, "other")
+            .envelope()
+            .clone(),
+        event.body().to_vec(),
+        event.hash(),
+    );
+    assert!(matches!(
+        storage.append_local(updated, same_hash_other_key, updated),
+        Err(StorageError::DuplicateHash)
     ));
     assert_eq!(storage.metadata().unwrap(), Some(updated));
     assert_eq!(storage.event(event.key()).unwrap(), Some(event));
@@ -205,17 +225,37 @@ where
 {
     let (mut storage, _guard) = factory.create();
     let local_actor = crate::ActorId::generate();
-    let metadata = StoreMetadata::new(local_actor);
-    storage.initialize_metadata(metadata).unwrap();
+    let initial = StoreMetadata::new(local_actor);
+    storage.initialize_metadata(initial).unwrap();
+
+    let local_first = stored_event_for(local_actor, 1, 1, "local-1");
+    let after_first = initial.after_local_event(ActorSeq::first(), LamportCounter::new(1).unwrap());
+    storage
+        .append_local(initial, local_first, after_first)
+        .unwrap();
+    let local_second = stored_event_for(local_actor, 2, 2, "local-2");
+    let after_second =
+        after_first.after_local_event(ActorSeq::new(2).unwrap(), LamportCounter::new(2).unwrap());
+    storage
+        .append_local(after_first, local_second, after_second)
+        .unwrap();
 
     let remote_actor = crate::ActorId::generate();
     for seq in [3, 1, 2] {
         let event = stored_event_for(remote_actor, seq, 1, &format!("event-{seq}"));
         assert!(matches!(
-            storage.insert_remote(event, metadata).unwrap(),
+            storage.insert_remote(event, after_second).unwrap(),
             RemoteInsert::Inserted
         ));
     }
+
+    let local_seqs: Vec<_> = storage
+        .actor_events(local_actor, None, 10)
+        .unwrap()
+        .into_iter()
+        .map(|event| event.key().seq().get())
+        .collect();
+    assert_eq!(local_seqs, [1, 2]);
 
     let events = storage.actor_events(remote_actor, None, 10).unwrap();
     let seqs: Vec<_> = events.iter().map(|event| event.key().seq().get()).collect();
@@ -234,9 +274,53 @@ where
     );
     assert!(
         storage
-            .actor_events(local_actor, None, 10)
+            .actor_events(crate::ActorId::generate(), None, 10)
             .unwrap()
             .is_empty()
+    );
+}
+
+fn event_lookup_by_key_and_hash_returns_exact_records<F>(mut factory: F)
+where
+    F: StorageFactory,
+    <F::Storage as EventStorage>::BackendError: Debug,
+{
+    let (mut storage, _guard) = factory.create();
+    let local_actor = crate::ActorId::generate();
+    let remote_actor = crate::ActorId::generate();
+    let metadata = StoreMetadata::new(local_actor);
+    storage.initialize_metadata(metadata).unwrap();
+
+    let local = stored_event_for(local_actor, 1, 1, "local");
+    let updated = metadata.after_local_event(ActorSeq::first(), LamportCounter::new(1).unwrap());
+    storage
+        .append_local(metadata, local.clone(), updated)
+        .unwrap();
+    let remote = stored_event_for(remote_actor, 1, 2, "remote");
+    let updated = updated.with_lamport(LamportCounter::new(2).unwrap());
+    storage.insert_remote(remote.clone(), updated).unwrap();
+
+    assert_eq!(storage.event(local.key()).unwrap(), Some(local.clone()));
+    assert_eq!(
+        storage.event_by_hash(local.hash()).unwrap(),
+        Some(local.clone())
+    );
+    assert_eq!(storage.event(remote.key()).unwrap(), Some(remote.clone()));
+    assert_eq!(storage.event_by_hash(remote.hash()).unwrap(), Some(remote));
+    assert_eq!(
+        storage
+            .event(crate::EventKey::new(
+                crate::ActorId::generate(),
+                ActorSeq::first()
+            ))
+            .unwrap(),
+        None
+    );
+    assert_eq!(
+        storage
+            .event_by_hash(EventHash::from_bytes([9; 32]))
+            .unwrap(),
+        None
     );
 }
 
@@ -282,6 +366,11 @@ macro_rules! storage_backend_tests {
             #[test]
             fn actor_stream_ordering_filtering_and_limits() {
                 super::actor_streams_are_ordered_filtered_and_limited($factory);
+            }
+
+            #[test]
+            fn event_lookup_by_key_and_hash() {
+                super::event_lookup_by_key_and_hash_returns_exact_records($factory);
             }
 
             #[test]
