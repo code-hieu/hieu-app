@@ -345,6 +345,17 @@ fn rejects_unescaped_parentheses_in_assertions() {
 }
 
 #[test]
+fn reports_empty_step_assertion_error() {
+    assert!(matches!(
+        EpubCfi::parse("epubcfi(/6[])"),
+        Err(CfiParseError::Invalid {
+            reason: "empty step assertion",
+            ..
+        })
+    ));
+}
+
+#[test]
 fn reports_unsupported_cfi_features() {
     for (input, feature) in [
         ("epubcfi(/6/4!/4/2/1~1.5)", "temporal CFI offset"),
