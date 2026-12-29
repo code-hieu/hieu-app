@@ -23,3 +23,11 @@ test-frontend:
 
 # Run backend and frontend checks.
 test: test-backend test-frontend
+
+# List generated mutation-test candidates for a backend crate.
+mutants-list crate:
+    cargo mutants -p {{crate}} --list
+
+# Run mutation testing for a backend crate, forwarding extra cargo-mutants options.
+mutants crate *args:
+    cargo mutants -p {{crate}} --jobs 4 {{args}}
