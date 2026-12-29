@@ -11,7 +11,7 @@ fn step(index: u32, id: Option<&str>) -> Step {
 }
 use crate::LanguageTag;
 
-use super::{Archive, EpubError, resolve_path};
+use super::{Archive, Entries, EpubError, package_path, resolve_path};
 
 const CONTAINER: &str = r#"<container xmlns="urn:oasis:names:tc:opendocument:xmlns:container">
     <rootfiles><rootfile full-path="OPS/package/book.opf" media-type="application/oebps-package+xml"/></rootfiles>
@@ -263,6 +263,30 @@ fn resolve_path_normalizes_and_rejects_unsafe_paths() {
             "expected {href:?} to be rejected",
         );
     }
+}
+
+#[test]
+fn package_path_selects_only_the_oebps_rootfile() {
+    let container = r#"<container xmlns="urn:oasis:names:tc:opendocument:xmlns:container">
+        <rootfiles>
+            <rootfile full-path="DECOY.opf" media-type="text/plain"/>
+            <rootfile full-path="OPS/package/book.opf" media-type="application/oebps-package+xml"/>
+        </rootfiles>
+    </container>"#;
+    let mut zip = ZipWriter::new(Cursor::new(Vec::new()));
+    zip.start_file("META-INF/container.xml", SimpleFileOptions::default())
+        .unwrap();
+    zip.write_all(container.as_bytes()).unwrap();
+    let bytes = zip.finish().unwrap().into_inner();
+    let mut entries = Entries {
+        zip: zip::ZipArchive::new(Cursor::new(bytes.as_slice())).unwrap(),
+        remaining: 1024 * 1024,
+    };
+
+    assert_eq!(
+        package_path(&mut entries).unwrap(),
+        "OPS/package/book.opf",
+    );
 }
 
 #[test]
