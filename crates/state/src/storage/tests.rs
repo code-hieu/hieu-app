@@ -324,6 +324,83 @@ where
     );
 }
 
+fn counters_round_trip_at_i64_max<F>(mut factory: F)
+where
+    F: StorageFactory,
+    <F::Storage as EventStorage>::BackendError: Debug,
+{
+    let (mut storage, _guard) = factory.create();
+    let max = i64::MAX as u64;
+    let local_actor = crate::ActorId::generate();
+    let remote_actor = crate::ActorId::generate();
+    let max_seq = ActorSeq::new(max).unwrap();
+    let max_lamport = LamportCounter::new(max).unwrap();
+    let metadata = StoreMetadata::new(local_actor).after_local_event(max_seq, max_lamport);
+    storage.initialize_metadata(metadata).unwrap();
+
+    let local = stored_event_for(local_actor, max, max, "local-max");
+    storage
+        .append_local(metadata, local.clone(), metadata)
+        .unwrap();
+    assert_eq!(storage.event(local.key()).unwrap(), Some(local.clone()));
+    assert_eq!(
+        storage.event_by_hash(local.hash()).unwrap(),
+        Some(local.clone())
+    );
+    assert_eq!(
+        storage.actor_events(local_actor, None, 10).unwrap(),
+        vec![local]
+    );
+    assert!(
+        storage
+            .actor_events(local_actor, Some(max_seq), 10)
+            .unwrap()
+            .is_empty()
+    );
+
+    let remote = stored_event_for(remote_actor, max, max, "remote-max");
+    assert_eq!(
+        storage.insert_remote(remote.clone(), metadata).unwrap(),
+        RemoteInsert::Inserted
+    );
+    assert_eq!(storage.event(remote.key()).unwrap(), Some(remote));
+    assert_eq!(storage.metadata().unwrap(), Some(metadata));
+}
+
+fn large_counter_ranges_order_and_filter_correctly<F>(mut factory: F)
+where
+    F: StorageFactory,
+    <F::Storage as EventStorage>::BackendError: Debug,
+{
+    let (mut storage, _guard) = factory.create();
+    let actor = crate::ActorId::generate();
+    let metadata = StoreMetadata::new(actor);
+    storage.initialize_metadata(metadata).unwrap();
+    let base = i32::MAX as u64 + 100;
+
+    for seq in [base + 2, base, base + 1] {
+        let event = stored_event_for(actor, seq, 1, &format!("event-{seq}"));
+        assert_eq!(
+            storage.insert_remote(event, metadata).unwrap(),
+            RemoteInsert::Inserted
+        );
+    }
+
+    let seqs: Vec<_> = storage
+        .actor_events(actor, None, 10)
+        .unwrap()
+        .into_iter()
+        .map(|event| event.key().seq().get())
+        .collect();
+    assert_eq!(seqs, [base, base + 1, base + 2]);
+
+    let after = storage
+        .actor_events(actor, Some(ActorSeq::new(base + 1).unwrap()), 1)
+        .unwrap();
+    assert_eq!(after.len(), 1);
+    assert_eq!(after[0].key().seq().get(), base + 2);
+}
+
 macro_rules! storage_backend_tests {
     ($module:ident, $factory:expr) => {
         mod $module {
@@ -371,6 +448,16 @@ macro_rules! storage_backend_tests {
             #[test]
             fn event_lookup_by_key_and_hash() {
                 super::event_lookup_by_key_and_hash_returns_exact_records($factory);
+            }
+
+            #[test]
+            fn counters_round_trip_at_i64_max() {
+                super::counters_round_trip_at_i64_max($factory);
+            }
+
+            #[test]
+            fn large_counter_ranges_order_and_filter_correctly() {
+                super::large_counter_ranges_order_and_filter_correctly($factory);
             }
 
             #[test]
