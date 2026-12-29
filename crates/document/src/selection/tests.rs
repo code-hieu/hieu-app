@@ -17,7 +17,7 @@ use crate::{
 use super::{
     Selection,
     SelectionDirection::{Backwards, Forwards},
-    SelectionRange,
+    SelectionRange, contains_span, expand_context, fitting_sentences, overlapping_indices,
 };
 
 const PIECE: PieceId = PieceId::new(0);
@@ -498,6 +498,65 @@ fn zero_context_budget_leaves_only_the_actual_selection() {
     assert!(selection.after.is_empty());
     assert_eq!(selection.contextual.text, selection.actual.text);
     assert_eq!(selection.contextual.source, selection.actual.source);
+}
+
+#[test]
+fn context_expands_the_longer_side_after_the_shorter_side_is_exhausted() {
+    let plaintext = "First! Target word. Third! Fourth! Fifth! Sixth!";
+    let selection = select_text(plaintext, "Target", 6, 3, 100);
+    assert_eq!(selection.before, "First! ");
+    assert_eq!(selection.after, " word. Third! Fourth! Fifth!");
+}
+
+#[test]
+fn contains_span_requires_both_endpoints() {
+    let outer = (TextOffset(2)..TextOffset(6)).into();
+    assert!(contains_span(
+        &outer,
+        &(TextOffset(2)..TextOffset(6)).into()
+    ));
+    assert!(!contains_span(
+        &outer,
+        &(TextOffset(3)..TextOffset(8)).into()
+    ));
+    assert!(!contains_span(
+        &outer,
+        &(TextOffset(0)..TextOffset(5)).into()
+    ));
+}
+
+#[test]
+fn fitting_sentences_extends_past_a_word_splitting_sentence_edge() {
+    let plaintext = "Earlier! שלום.World is big.";
+    let document = TxtDocument::new(plaintext)
+        .extract()
+        .unwrap()
+        .segment(Some(LanguageTag::und()));
+    let sentences = document.sentence_boundaries(PIECE).unwrap();
+    let words = document.word_boundaries(PIECE).unwrap();
+    let request = (TextOffset(0)..TextOffset(plaintext.find("World").unwrap() as u64)).into();
+    let touched = overlapping_indices(sentences, &request);
+    assert!(touched.len() > 1);
+    let whole =
+        fitting_sentences(plaintext, sentences, touched, words, Forwards, usize::MAX).unwrap();
+    assert_eq!(
+        &plaintext[whole.start.0 as usize..whole.end.0 as usize],
+        plaintext
+    );
+}
+
+#[test]
+fn expand_context_stops_when_budget_is_zero() {
+    let plaintext = "ab";
+    let context: TextSpan = (TextOffset(0)..TextOffset(2)).into();
+    let expanded = expand_context(
+        plaintext,
+        context.clone(),
+        std::iter::once(TextOffset(0)),
+        std::iter::once(TextOffset(2)),
+        0,
+    );
+    assert_eq!(expanded, context);
 }
 
 #[test]

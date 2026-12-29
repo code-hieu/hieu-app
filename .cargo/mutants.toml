@@ -43,4 +43,21 @@ exclude_re = [
     # and no second request of the same priority occurs before flush clears it,
     # so >= behaves identically to >.
     'crates/document/src/epub/extract/mod.rs:317:22: replace > with >= in ExtractedText::request',
+
+    # get_context: with a zero additional-context budget, both the early return
+    # and the fallthrough paths yield exactly *selected, because a zero budget
+    # cannot move either edge in expand_context.
+    'crates/document/src/selection/mod.rs:281:46: replace \|\| with && in SegmentedDocument',
+
+    # expand_context: budget >= 0 is always true, but a zero budget can only
+    # "succeed" on zero-width candidates that leave both edges unchanged, and
+    # both candidate iterators are finite, so the result is identical.
+    'crates/document/src/selection/mod.rs:356:18: replace > with >= in expand_context',
+
+    # expand_context / extend_context_edge: these mutations break loop progress
+    # and cause the test suite to hang rather than revealing a logic gap.
+    'crates/document/src/selection/mod.rs:356:22: replace && with \|\| in expand_context',
+    'crates/document/src/selection/mod.rs:358:13: replace && with \|\| in expand_context',
+    'crates/document/src/selection/mod.rs:360:13: replace && with \|\| in expand_context',
+    'crates/document/src/selection/mod.rs:373:5: replace extend_context_edge -> bool with true',
 ]
