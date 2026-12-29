@@ -365,6 +365,15 @@ fn read_xml_enforces_entry_limits_and_remaining_budget() {
 }
 
 #[test]
+fn accepts_large_package_within_archive_budget() {
+    let padding = "x".repeat(1_200_000);
+    let metadata = format!("<!--{padding}-->");
+    let bytes = book_with_metadata(&metadata, "", "", &[]);
+    let (_, metadata) = Archive::open(&bytes).unwrap();
+    assert_eq!(metadata.title, None);
+}
+
+#[test]
 fn parse_xml_accepts_legacy_doctypes_after_prolog_events() {
     for prefix in [
         r#"<?xml version="1.0"?>"#,
