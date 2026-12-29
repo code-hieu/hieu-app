@@ -232,6 +232,21 @@ fn existing_hash_key(
         .optional()
 }
 
+fn stored_event_from_columns(
+    actor_id: Vec<u8>,
+    seq: i64,
+    hash: Vec<u8>,
+    body: Vec<u8>,
+) -> Result<StoredEvent, SqliteStorageError> {
+    SqliteEventRow {
+        actor_id,
+        seq,
+        hash,
+        body,
+    }
+    .into_event()
+}
+
 /// SQLite-backed event storage.
 pub struct SqliteEventStorage {
     connection: SqliteConnection,
@@ -391,24 +406,62 @@ impl EventStorage for SqliteEventStorage {
 
     fn event(
         &mut self,
-        _key: EventKey,
+        key: EventKey,
     ) -> Result<Option<StoredEvent>, StorageError<Self::BackendError>> {
-        todo!("SQLite event storage is not implemented")
+        let actor_id = encode_actor_id(key.actor()).to_vec();
+        let seq = encode_actor_seq(key.seq());
+        let row = events::table
+            .select((events::actor_id, events::seq, events::hash, events::body))
+            .filter(events::actor_id.eq(actor_id))
+            .filter(events::seq.eq(seq))
+            .first::<(Vec<u8>, i64, Vec<u8>, Vec<u8>)>(&mut self.connection)
+            .optional()?;
+        row.map(|(actor_id, seq, hash, body)| stored_event_from_columns(actor_id, seq, hash, body))
+            .transpose()
+            .map_err(StorageError::Backend)
     }
 
     fn event_by_hash(
         &mut self,
-        _hash: EventHash,
+        hash: EventHash,
     ) -> Result<Option<StoredEvent>, StorageError<Self::BackendError>> {
-        todo!("SQLite event storage is not implemented")
+        let hash = encode_event_hash(hash).to_vec();
+        let row = events::table
+            .select((events::actor_id, events::seq, events::hash, events::body))
+            .filter(events::hash.eq(hash))
+            .first::<(Vec<u8>, i64, Vec<u8>, Vec<u8>)>(&mut self.connection)
+            .optional()?;
+        row.map(|(actor_id, seq, hash, body)| stored_event_from_columns(actor_id, seq, hash, body))
+            .transpose()
+            .map_err(StorageError::Backend)
     }
 
     fn actor_events(
         &mut self,
-        _actor: ActorId,
-        _after: Option<ActorSeq>,
-        _limit: usize,
+        actor: ActorId,
+        after: Option<ActorSeq>,
+        limit: usize,
     ) -> Result<Vec<StoredEvent>, StorageError<Self::BackendError>> {
-        todo!("SQLite event storage is not implemented")
+        let actor_id = encode_actor_id(actor).to_vec();
+        let limit = i64::try_from(limit).unwrap_or(i64::MAX);
+        let rows = match after {
+            Some(after) => events::table
+                .select((events::actor_id, events::seq, events::hash, events::body))
+                .filter(events::actor_id.eq(actor_id))
+                .filter(events::seq.gt(encode_actor_seq(after)))
+                .order(events::seq.asc())
+                .limit(limit)
+                .load::<(Vec<u8>, i64, Vec<u8>, Vec<u8>)>(&mut self.connection)?,
+            None => events::table
+                .select((events::actor_id, events::seq, events::hash, events::body))
+                .filter(events::actor_id.eq(actor_id))
+                .order(events::seq.asc())
+                .limit(limit)
+                .load::<(Vec<u8>, i64, Vec<u8>, Vec<u8>)>(&mut self.connection)?,
+        };
+        rows.into_iter()
+            .map(|(actor_id, seq, hash, body)| stored_event_from_columns(actor_id, seq, hash, body))
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(StorageError::Backend)
     }
 }

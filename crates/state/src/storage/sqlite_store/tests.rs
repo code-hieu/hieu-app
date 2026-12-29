@@ -397,3 +397,120 @@ fn append_requires_initialized_metadata() {
     ));
     assert_eq!(event_count(&mut storage), 0);
 }
+
+#[test]
+fn event_lookup_by_key_and_hash_returns_exact_records() {
+    let mut storage = SqliteEventStorage::open_in_memory().unwrap();
+    let local_actor = actor_from_bytes([1; 16]);
+    let remote_actor = actor_from_bytes([2; 16]);
+    let metadata = crate::StoreMetadata::new(local_actor);
+    storage.initialize_metadata(metadata).unwrap();
+
+    let local = stored_event(local_actor, 1, 1, "local");
+    let updated = metadata.after_local_event(ActorSeq::first(), LamportCounter::new(1).unwrap());
+    storage
+        .append_local(metadata, local.clone(), updated)
+        .unwrap();
+    let remote = stored_event(remote_actor, 1, 2, "remote");
+    let updated = updated.with_lamport(LamportCounter::new(2).unwrap());
+    storage.insert_remote(remote.clone(), updated).unwrap();
+
+    assert_eq!(storage.event(local.key()).unwrap(), Some(local.clone()));
+    assert_eq!(
+        storage.event_by_hash(local.hash()).unwrap(),
+        Some(local.clone())
+    );
+    assert_eq!(storage.event(remote.key()).unwrap(), Some(remote.clone()));
+    assert_eq!(storage.event_by_hash(remote.hash()).unwrap(), Some(remote));
+    assert_eq!(
+        storage
+            .event(crate::EventKey::new(
+                actor_from_bytes([3; 16]),
+                ActorSeq::first()
+            ))
+            .unwrap(),
+        None
+    );
+    assert_eq!(
+        storage
+            .event_by_hash(crate::EventHash::from_bytes([9; 32]))
+            .unwrap(),
+        None
+    );
+}
+
+#[test]
+fn actor_streams_are_ordered_filtered_limited_and_isolated() {
+    let mut storage = SqliteEventStorage::open_in_memory().unwrap();
+    let local_actor = actor_from_bytes([1; 16]);
+    let remote_actor = actor_from_bytes([2; 16]);
+    let metadata = crate::StoreMetadata::new(local_actor);
+    storage.initialize_metadata(metadata).unwrap();
+
+    let local1 = stored_event(local_actor, 1, 1, "local-1");
+    let meta1 = metadata.after_local_event(ActorSeq::first(), LamportCounter::new(1).unwrap());
+    storage.append_local(metadata, local1, meta1).unwrap();
+    let local2 = stored_event(local_actor, 2, 2, "local-2");
+    let meta2 = meta1.after_local_event(ActorSeq::new(2).unwrap(), LamportCounter::new(2).unwrap());
+    storage.append_local(meta1, local2, meta2).unwrap();
+
+    let remote_meta = meta2.with_lamport(LamportCounter::new(3).unwrap());
+    for seq in [3, 1, 2] {
+        let event = stored_event(remote_actor, seq, 3, &format!("remote-{seq}"));
+        assert_eq!(
+            storage.insert_remote(event, remote_meta).unwrap(),
+            RemoteInsert::Inserted
+        );
+    }
+
+    let local: Vec<_> = storage
+        .actor_events(local_actor, None, 10)
+        .unwrap()
+        .into_iter()
+        .map(|event| event.key().seq().get())
+        .collect();
+    assert_eq!(local, [1, 2]);
+
+    let remote = storage.actor_events(remote_actor, None, 10).unwrap();
+    let seqs: Vec<_> = remote.iter().map(|event| event.key().seq().get()).collect();
+    assert_eq!(seqs, [1, 2, 3]);
+
+    let page = storage
+        .actor_events(remote_actor, Some(ActorSeq::first()), 1)
+        .unwrap();
+    assert_eq!(page.len(), 1);
+    assert_eq!(page[0].key().seq().get(), 2);
+    assert!(
+        storage
+            .actor_events(remote_actor, None, 0)
+            .unwrap()
+            .is_empty()
+    );
+    assert!(
+        storage
+            .actor_events(actor_from_bytes([3; 16]), None, 10)
+            .unwrap()
+            .is_empty()
+    );
+}
+
+#[test]
+fn corrupt_event_rows_are_reported_on_read() {
+    let mut storage = SqliteEventStorage::open_in_memory().unwrap();
+    let actor = actor_from_bytes([1; 16]);
+    let metadata = crate::StoreMetadata::new(actor);
+    storage.initialize_metadata(metadata).unwrap();
+    let event = stored_event(actor, 1, 1, "corrupt");
+    let updated = metadata.after_local_event(ActorSeq::first(), LamportCounter::new(1).unwrap());
+    storage
+        .append_local(metadata, event.clone(), updated)
+        .unwrap();
+
+    sql_query("UPDATE events SET body = X'FF' WHERE seq = 1")
+        .execute(&mut storage.connection)
+        .unwrap();
+    assert!(matches!(
+        storage.event(event.key()),
+        Err(StorageError::Backend(SqliteStorageError::CorruptData(_)))
+    ));
+}
