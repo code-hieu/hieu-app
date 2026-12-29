@@ -10,6 +10,12 @@ fn integers_use_one_canonical_representation() {
     assert_eq!(EventInteger::from_i64(42), EventInteger::from_u64(42));
     assert_eq!(EventInteger::from_i64(-1).as_u64(), None);
     assert_eq!(EventInteger::from_i64(-1).as_i64(), Some(-1));
+    assert_eq!(EventInteger::from_u64(42).as_i64(), Some(42));
+    assert_eq!(
+        EventInteger::from_u64(i64::MAX as u64).as_i64(),
+        Some(i64::MAX)
+    );
+    assert_eq!(EventInteger::from_u64(i64::MAX as u64 + 1).as_i64(), None);
     assert_eq!(EventInteger::from_u64(u64::MAX).as_i64(), None);
     assert_eq!(EventInteger::from_u64(u64::MAX).as_u64(), Some(u64::MAX));
 }
@@ -46,4 +52,8 @@ fn maps_are_sorted_by_canonical_encoded_key_order() {
     assert_eq!(forward.get("missing"), None);
     assert_eq!(forward.len(), 3);
     assert!(!forward.is_empty());
+
+    let empty = EventMap::new([]).unwrap();
+    assert_eq!(empty.len(), 0);
+    assert!(empty.is_empty());
 }
