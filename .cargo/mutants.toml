@@ -1,0 +1,33 @@
+# Mutants excluded from the document crate because they are equivalent,
+# redundant, or only alter low-value diagnostics.
+
+exclude_re = [
+    # CfiParseError Display formatting only; parser results are unchanged.
+    '<impl fmt::Display for CfiParseError>::fmt -> fmt::Result with Ok\(Default::default\(\)\)',
+
+    # side_bias accumulation is unobservable at these sites: parse_step always
+    # returns false, and an absolute-path side bias comes with an offset that
+    # point parsing ignores and range-parent parsing rejects before checking
+    # bias. Line-specific so the observable local-path offset mutation at
+    # 303:31 remains active.
+    'crates/document/src/epub/cfi/parser.rs:205:31: replace \|= with &= in Parser',
+    'crates/document/src/epub/cfi/parser.rs:238:31: replace \|= with &= in Parser',
+    'crates/document/src/epub/cfi/parser.rs:288:31: replace \|= with &= in Parser',
+
+    # Redundant match guard: the remaining single-value case is already empty,
+    # so the error is unchanged.
+    'replace match guard value\.is_empty\(\) with true in Parser.*parse_step',
+
+    # These only change the reported error position for malformed parameters;
+    # acceptance, rejection, variant, and reason are unchanged.
+    'replace && with \|\| in Parser.*parse_bracket',
+
+    # resolve_path: empty paths and leading slashes are still rejected later by
+    # the empty-segment arm with the same error. Line-specific because the
+    # equivalent mutation at 407:9 is covered by tests and must remain active.
+    'crates/document/src/epub/archive/mod.rs:406:9: replace \|\| with && in resolve_path',
+
+    # read_xml: defensive take(limit + 1) only matters for ZIP metadata that
+    # understates decompressed size; valid ZIPs are rejected by entry.size().
+    'crates/document/src/epub/archive/mod.rs:248:25: replace \+ with \* in Entries',
+]
