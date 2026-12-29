@@ -60,4 +60,11 @@ exclude_re = [
     'crates/document/src/selection/mod.rs:358:13: replace && with \|\| in expand_context',
     'crates/document/src/selection/mod.rs:360:13: replace && with \|\| in expand_context',
     'crates/document/src/selection/mod.rs:373:5: replace extend_context_edge -> bool with true',
+
+    # state CBOR codec: raising the ciborium recursion limit or not incrementing
+    # depth in from_cbor is masked by the canonical round-trip check in
+    # decode_event_value, which enforces MAX_EVENT_VALUE_DEPTH via validate_depth.
+    'crates/state/src/events/codec/values/mod.rs:118:90: replace \+ with \* in decode_event_value',
+    'crates/state/src/events/codec/values/mod.rs:159:51: replace \+ with \* in from_cbor',
+    'crates/state/src/events/codec/values/mod.rs:169:58: replace \+ with \* in from_cbor',
 ]

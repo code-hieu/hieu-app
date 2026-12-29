@@ -175,6 +175,49 @@ fn rejects_noncanonical_and_disallowed_cbor() {
 }
 
 #[test]
+fn accepts_encoded_values_at_the_size_limit_and_above_mutated_constants() {
+    // 2 MiB is well within the 16 MiB limit but exceeds both `* -> +` mutants
+    // of MAX_EVENT_VALUE_BYTES (~17 KiB and ~1 MiB).
+    let payload = EventValue::Bytes(vec![0; 2 * 1024 * 1024]);
+    let bytes = encode_event_value(&payload).unwrap();
+    assert_eq!(decode_event_value(&bytes).unwrap(), payload);
+
+    let exact = EventValue::Bytes(vec![0; MAX_EVENT_VALUE_BYTES - 5]);
+    let exact_bytes = encode_event_value(&exact).unwrap();
+    assert_eq!(exact_bytes.len(), MAX_EVENT_VALUE_BYTES);
+    assert_eq!(decode_event_value(&exact_bytes).unwrap(), exact);
+}
+
+#[test]
+fn validates_nested_map_depth_on_encode() {
+    let mut allowed = EventValue::Null;
+    for _ in 0..MAX_EVENT_VALUE_DEPTH {
+        allowed = EventValue::Map(EventMap::new([("k".to_owned(), allowed)]).unwrap());
+    }
+    assert!(encode_event_value(&allowed).is_ok());
+
+    let too_deep = EventValue::Map(EventMap::new([("k".to_owned(), allowed)]).unwrap());
+    assert_eq!(
+        encode_event_value(&too_deep),
+        Err(EventCodecError::DepthLimit {
+            limit: MAX_EVENT_VALUE_DEPTH
+        })
+    );
+}
+
+#[test]
+fn decoder_accepts_depth_between_cbor_recursion_limit_and_value_limit() {
+    for depth in [25, MAX_EVENT_VALUE_DEPTH] {
+        let mut value = EventValue::Null;
+        for _ in 0..depth {
+            value = EventValue::Array(vec![value]);
+        }
+        let bytes = encode_event_value(&value).unwrap();
+        assert_eq!(decode_event_value(&bytes).unwrap(), value, "depth {depth}");
+    }
+}
+
+#[test]
 fn decoder_enforces_depth_and_size_limits() {
     let mut too_deep = vec![0x81; MAX_EVENT_VALUE_DEPTH + 1];
     too_deep.push(0xf6);
