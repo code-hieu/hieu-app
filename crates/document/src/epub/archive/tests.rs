@@ -11,7 +11,7 @@ fn step(index: u32, id: Option<&str>) -> Step {
 }
 use crate::LanguageTag;
 
-use super::{Archive, Entries, EpubError, package_path, resolve_path};
+use super::{Archive, Entries, EpubError, SpineLookup, package_path, resolve_path};
 
 const CONTAINER: &str = r#"<container xmlns="urn:oasis:names:tc:opendocument:xmlns:container">
     <rootfiles><rootfile full-path="OPS/package/book.opf" media-type="application/oebps-package+xml"/></rootfiles>
@@ -283,10 +283,43 @@ fn package_path_selects_only_the_oebps_rootfile() {
         remaining: 1024 * 1024,
     };
 
-    assert_eq!(
-        package_path(&mut entries).unwrap(),
-        "OPS/package/book.opf",
+    assert_eq!(package_path(&mut entries).unwrap(), "OPS/package/book.opf",);
+}
+
+#[test]
+fn find_spine_matches_optional_id_assertions() {
+    let bytes = book(
+        r#"<item id="main" href="main.xhtml" media-type="application/xhtml+xml"/>"#,
+        r#"<itemref id="first-ref" idref="main"/>"#,
+        &[("OPS/package/main.xhtml", b"<html><body>Text</body></html>")],
     );
+    let (mut archive, _) = Archive::open(&bytes).unwrap();
+    let mut matching = Vec::new();
+    archive
+        .for_each_xhtml_body(|_, prefix, _| {
+            matching = prefix.package_steps().to_vec();
+            Ok(())
+        })
+        .unwrap();
+
+    let without_assertion = vec![matching[0].clone(), step(matching[1].index(), None)];
+    let mismatch = vec![
+        matching[0].clone(),
+        step(matching[1].index(), Some("wrong-ref")),
+    ];
+
+    assert!(matches!(
+        archive.find_spine(&without_assertion),
+        SpineLookup::Found(0)
+    ));
+    assert!(matches!(
+        archive.find_spine(&matching),
+        SpineLookup::Found(0)
+    ));
+    assert!(matches!(
+        archive.find_spine(&mismatch),
+        SpineLookup::AssertionMismatch
+    ));
 }
 
 #[test]
