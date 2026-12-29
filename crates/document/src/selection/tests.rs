@@ -447,6 +447,7 @@ fn neighboring_context_is_limited_on_each_side_and_at_document_edges() {
     let plaintext = "First! Second! A middle choice. Fourth! Fifth!";
     let middle = select_text(plaintext, "middle", 6, 1, 100);
     assert_eq!(middle.before, "Second! A ");
+    assert_eq!(middle.before(), "Second! A ");
     assert_eq!(middle.after, " choice. Fourth!");
 
     let first = select_text(plaintext, "First", 5, 1, 100);
