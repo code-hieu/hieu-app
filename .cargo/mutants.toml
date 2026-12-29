@@ -30,4 +30,17 @@ exclude_re = [
     # read_xml: defensive take(limit + 1) only matters for ZIP metadata that
     # understates decompressed size; valid ZIPs are rejected by entry.size().
     'crates/document/src/epub/archive/mod.rs:248:25: replace \+ with \* in Entries',
+
+    # read_text: whitespace indices are monotonically increasing and run_start
+    # is always a previous whitespace end, so start < run_start is impossible,
+    # and end > text.len() is impossible. Both can only disable the interior
+    # literal-space shortcut, which produces the same plaintext and source map
+    # via the single-space separator path.
+    'crates/document/src/epub/extract/mod.rs:286:38: replace > with < in ExtractedText::read_text',
+    'crates/document/src/epub/extract/mod.rs:286:57: replace < with > in ExtractedText::read_text',
+
+    # request: space_location is only recorded when pending.separator is None,
+    # and no second request of the same priority occurs before flush clears it,
+    # so >= behaves identically to >.
+    'crates/document/src/epub/extract/mod.rs:317:22: replace > with >= in ExtractedText::request',
 ]

@@ -94,6 +94,45 @@ fn maps_decoded_unicode_and_brackets_collapsed_whitespace() {
 }
 
 #[test]
+fn horizontal_rule_requests_paragraph_separator() {
+    let (plaintext, _) = single_chapter("<p>A<hr/>B</p>");
+    assert_eq!(plaintext, "A\n\nB");
+}
+
+#[test]
+fn preformatted_text_advances_source_offset_for_later_nodes() {
+    let (plaintext, map) = single_chapter("<p>A😀</p><pre>a😀b</pre><p>Z</p>");
+    assert_eq!(plaintext, "A😀\n\na😀b\n\nZ");
+    let z_bytes = TextOffset(plaintext.find('Z').unwrap() as u64);
+    assert_eq!(
+        map.get_text_offsets(location_with_steps(&[6, 1], 0, 7)),
+        (Some(z_bytes), Some(z_bytes)),
+    );
+}
+
+#[test]
+fn drops_leading_space_but_keeps_interior_space_in_mapped_run() {
+    let (plaintext, map) = single_chapter("<p> A B</p>");
+    assert_eq!(plaintext, "A B");
+    assert_eq!(
+        map.get_text_offsets(location_with_steps(&[2, 1], 0, 0)),
+        (None, Some(TextOffset(0))),
+    );
+    assert_eq!(
+        map.get_text_offsets(location_with_steps(&[2, 1], 1, 1)),
+        (Some(TextOffset(0)), Some(TextOffset(0))),
+    );
+    assert_eq!(
+        map.get_text_offsets(location_with_steps(&[2, 1], 2, 2)),
+        (Some(TextOffset(1)), Some(TextOffset(1))),
+    );
+    assert_eq!(
+        map.get_text_offsets(location_with_steps(&[2, 1], 3, 3)),
+        (Some(TextOffset(2)), Some(TextOffset(2))),
+    );
+}
+
+#[test]
 fn preserves_a_literal_space_at_an_inline_boundary() {
     let (plaintext, map) = single_chapter("<p><em>A </em>B</p>");
     assert_eq!(plaintext, "A B");
