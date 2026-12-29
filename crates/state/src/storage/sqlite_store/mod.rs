@@ -1,25 +1,64 @@
-//! Placeholder for the future SQLite-backed event storage.
+//! SQLite-backed event storage.
 
 #[cfg(test)]
 mod tests;
 
+mod schema;
+
+use std::path::Path;
+
+use diesel::prelude::*;
+use diesel::sqlite::SqliteConnection;
+use diesel_migrations::{EmbeddedMigrations, MigrationHarness, embed_migrations};
 use thiserror::Error;
 
 use crate::{ActorId, ActorSeq, EventHash, EventKey};
 
 use crate::storage::{EventStorage, RemoteInsert, StorageError, StoreMetadata, StoredEvent};
 
-/// Placeholder error type for the unimplemented SQLite backend.
-#[derive(Debug, Clone, PartialEq, Eq, Error)]
-#[error("SQLite event storage is not implemented")]
-pub struct SqliteStorageError;
+pub(super) const MIGRATIONS: EmbeddedMigrations = embed_migrations!("migrations");
 
-/// Placeholder SQLite event storage.
-///
-/// This type exists so generic event-store and contract-test code can be
-/// type-checked against a second backend before its implementation is added.
+/// Why the SQLite backend failed outside the shared storage operations.
+#[derive(Debug, Error)]
+pub enum SqliteStorageError {
+    #[error("SQLite connection failed: {0}")]
+    Connection(#[from] diesel::ConnectionError),
+    #[error("SQLite error: {0}")]
+    Diesel(#[from] diesel::result::Error),
+    #[error("SQLite migration failed: {0}")]
+    Migration(String),
+    #[error("SQLite path is not valid UTF-8: {0}")]
+    InvalidPath(String),
+    #[error("corrupt event store data: {0}")]
+    CorruptData(String),
+}
+
+/// SQLite-backed event storage.
 pub struct SqliteEventStorage {
-    _private: (),
+    connection: SqliteConnection,
+}
+
+impl SqliteEventStorage {
+    /// Opens or creates a database at `path` and applies pending migrations.
+    pub fn open(path: impl AsRef<Path>) -> Result<Self, SqliteStorageError> {
+        let path = path.as_ref();
+        let url = path
+            .to_str()
+            .ok_or_else(|| SqliteStorageError::InvalidPath(path.display().to_string()))?;
+        Self::from_connection(SqliteConnection::establish(url)?)
+    }
+
+    /// Creates an empty in-memory database with all migrations applied.
+    pub fn open_in_memory() -> Result<Self, SqliteStorageError> {
+        Self::from_connection(SqliteConnection::establish(":memory:")?)
+    }
+
+    fn from_connection(mut connection: SqliteConnection) -> Result<Self, SqliteStorageError> {
+        connection
+            .run_pending_migrations(MIGRATIONS)
+            .map_err(|error| SqliteStorageError::Migration(error.to_string()))?;
+        Ok(Self { connection })
+    }
 }
 
 impl EventStorage for SqliteEventStorage {
