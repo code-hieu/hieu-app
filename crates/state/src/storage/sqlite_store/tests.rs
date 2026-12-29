@@ -258,3 +258,162 @@ fn corrupt_event_rows_are_reported_on_read() {
         Err(StorageError::Backend(SqliteStorageError::CorruptData(_)))
     ));
 }
+
+#[test]
+fn file_database_persists_metadata_events_and_fork_state() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("events.sqlite3");
+    let local_actor = actor_from_bytes([1; 16]);
+    let remote_actor = actor_from_bytes([2; 16]);
+    let forked_actor = actor_from_bytes([3; 16]);
+
+    let mut storage = SqliteEventStorage::open(&path).unwrap();
+    let metadata = crate::StoreMetadata::new(local_actor);
+    storage.initialize_metadata(metadata).unwrap();
+    let local = stored_event(local_actor, 1, 1, "local");
+    let after_local =
+        metadata.after_local_event(ActorSeq::first(), LamportCounter::new(1).unwrap());
+    storage
+        .append_local(metadata, local.clone(), after_local)
+        .unwrap();
+
+    let remote = stored_event(remote_actor, 4, 7, "remote");
+    let after_remote = after_local.with_lamport(LamportCounter::new(7).unwrap());
+    storage.insert_remote(remote.clone(), after_remote).unwrap();
+    let forked = after_remote.forked(forked_actor);
+    storage.replace_metadata(after_remote, forked).unwrap();
+    drop(storage);
+
+    let mut reopened = SqliteEventStorage::open(&path).unwrap();
+    assert_eq!(reopened.metadata().unwrap(), Some(forked));
+    assert_eq!(reopened.event(local.key()).unwrap(), Some(local.clone()));
+    assert_eq!(reopened.event(remote.key()).unwrap(), Some(remote.clone()));
+    assert_eq!(
+        reopened.event_by_hash(local.hash()).unwrap(),
+        Some(local.clone())
+    );
+    assert_eq!(
+        reopened
+            .actor_events(local_actor, None, 10)
+            .unwrap()
+            .into_iter()
+            .map(|event| event.key())
+            .collect::<Vec<_>>(),
+        [local.key()]
+    );
+    assert_eq!(
+        reopened
+            .actor_events(remote_actor, None, 10)
+            .unwrap()
+            .into_iter()
+            .map(|event| event.key())
+            .collect::<Vec<_>>(),
+        [remote.key()]
+    );
+}
+
+#[test]
+fn failed_operations_leave_durable_state_unchanged() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("events.sqlite3");
+    let local_actor = actor_from_bytes([1; 16]);
+    let remote_actor = actor_from_bytes([2; 16]);
+
+    let mut storage = SqliteEventStorage::open(&path).unwrap();
+    let metadata = crate::StoreMetadata::new(local_actor);
+    storage.initialize_metadata(metadata).unwrap();
+    let local = stored_event(local_actor, 1, 1, "local");
+    let after_local =
+        metadata.after_local_event(ActorSeq::first(), LamportCounter::new(1).unwrap());
+    storage
+        .append_local(metadata, local.clone(), after_local)
+        .unwrap();
+
+    let stale_event = stored_event(local_actor, 2, 2, "stale");
+    assert!(matches!(
+        storage.append_local(metadata, stale_event, after_local),
+        Err(StorageError::MetadataMismatch)
+    ));
+
+    let remote = stored_event(remote_actor, 1, 2, "remote");
+    let after_remote = after_local.with_lamport(LamportCounter::new(2).unwrap());
+    storage.insert_remote(remote.clone(), after_remote).unwrap();
+    let conflict = stored_event(remote_actor, 1, 3, "conflict");
+    assert_eq!(
+        storage
+            .insert_remote(
+                conflict,
+                after_remote.with_lamport(LamportCounter::new(9).unwrap())
+            )
+            .unwrap(),
+        RemoteInsert::Conflict
+    );
+    drop(storage);
+
+    let mut reopened = SqliteEventStorage::open(&path).unwrap();
+    assert_eq!(reopened.metadata().unwrap(), Some(after_remote));
+    assert_eq!(reopened.event(local.key()).unwrap(), Some(local.clone()));
+    assert_eq!(reopened.event(remote.key()).unwrap(), Some(remote));
+    assert!(
+        reopened
+            .event(crate::EventKey::new(local_actor, ActorSeq::new(2).unwrap()))
+            .unwrap()
+            .is_none()
+    );
+}
+
+#[test]
+fn schema_constraints_reject_invalid_raw_rows() {
+    let mut storage = SqliteEventStorage::open_in_memory().unwrap();
+
+    for sql in [
+        "INSERT INTO events (actor_id, seq, hash, body)
+         VALUES (zeroblob(15), 1, zeroblob(32), zeroblob(1))",
+        "INSERT INTO events (actor_id, seq, hash, body)
+         VALUES (zeroblob(16), 0, zeroblob(32), zeroblob(1))",
+        "INSERT INTO events (actor_id, seq, hash, body)
+         VALUES (zeroblob(16), 1, zeroblob(31), zeroblob(1))",
+        "INSERT INTO event_store_metadata
+             (singleton, local_actor, last_local_seq, lamport)
+         VALUES (1, zeroblob(15), NULL, 0)",
+        "INSERT INTO event_store_metadata
+             (singleton, local_actor, last_local_seq, lamport)
+         VALUES (1, zeroblob(16), 0, 0)",
+        "INSERT INTO event_store_metadata
+             (singleton, local_actor, last_local_seq, lamport)
+         VALUES (1, zeroblob(16), NULL, -1)",
+    ] {
+        assert!(
+            sql_query(sql).execute(&mut storage.connection).is_err(),
+            "raw invalid row was accepted: {sql}"
+        );
+    }
+}
+
+#[test]
+fn concurrent_writer_reports_busy_and_can_retry() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("events.sqlite3");
+    let actor = actor_from_bytes([1; 16]);
+    let metadata = crate::StoreMetadata::new(actor);
+    let mut first = SqliteEventStorage::open(&path).unwrap();
+    first.initialize_metadata(metadata).unwrap();
+    let mut second = SqliteEventStorage::open(&path).unwrap();
+
+    sql_query("BEGIN IMMEDIATE")
+        .execute(&mut first.connection)
+        .unwrap();
+    let event = stored_event(actor, 1, 1, "contended");
+    let updated = metadata.after_local_event(ActorSeq::first(), LamportCounter::new(1).unwrap());
+    let error = second.append_local(metadata, event.clone(), updated);
+    assert!(matches!(
+        error,
+        Err(StorageError::Backend(SqliteStorageError::Diesel(_)))
+    ));
+
+    sql_query("ROLLBACK")
+        .execute(&mut first.connection)
+        .unwrap();
+    second.append_local(metadata, event, updated).unwrap();
+    assert_eq!(first.metadata().unwrap(), Some(updated));
+}
