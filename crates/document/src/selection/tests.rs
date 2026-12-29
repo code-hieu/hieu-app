@@ -552,7 +552,7 @@ fn expand_context_stops_when_budget_is_zero() {
     let context: TextSpan = (TextOffset(0)..TextOffset(2)).into();
     let expanded = expand_context(
         plaintext,
-        context.clone(),
+        context,
         std::iter::once(TextOffset(0)),
         std::iter::once(TextOffset(2)),
         0,
