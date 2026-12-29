@@ -3,8 +3,8 @@ use std::fmt::Debug;
 
 use crate::{
     ActorSeq, EventEnvelope, EventHash, EventStorage, EventType, EventValue, LamportCounter,
-    MemoryEventStorage, RemoteInsert, SchemaVersion, StorageError, StoreMetadata, StoredEvent,
-    encode_event,
+    MemoryEventStorage, RemoteInsert, SchemaVersion, SqliteEventStorage, StorageError,
+    StoreMetadata, StoredEvent, encode_event,
 };
 
 fn sample_event_envelope() -> EventEnvelope {
@@ -477,7 +477,19 @@ impl StorageFactory for MemoryFactory {
     }
 }
 
+struct SqliteFactory;
+
+impl StorageFactory for SqliteFactory {
+    type Storage = SqliteEventStorage;
+    type Guard = ();
+
+    fn create(&mut self) -> (Self::Storage, Self::Guard) {
+        (SqliteEventStorage::open_in_memory().unwrap(), ())
+    }
+}
+
 storage_backend_tests!(memory, super::MemoryFactory);
+storage_backend_tests!(sqlite, super::SqliteFactory);
 
 #[derive(Debug, Clone)]
 enum StorageOp {
