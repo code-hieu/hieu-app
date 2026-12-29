@@ -189,27 +189,35 @@ fn reads_epub_language_metadata_when_valid() {
 #[test]
 fn uses_local_xhtml_fallbacks_and_decodes_utf16_xml() {
     let chapter = "<?xml version=\"1.0\" encoding=\"UTF-16\"?><html><body>café</body></html>";
-    let chapter = [0xff, 0xfe]
-        .into_iter()
-        .chain(chapter.encode_utf16().flat_map(u16::to_le_bytes))
-        .collect::<Vec<_>>();
-    let bytes = book(
-        r#"<item id="foreign" href="image.svg" media-type="image/svg+xml" fallback="text"/>
-           <item id="text" href="text.xhtml" media-type="application/xhtml+xml"/>"#,
-        r#"<itemref idref="foreign"/>"#,
-        &[("OPS/package/text.xhtml", &chapter)],
-    );
-    let (mut archive, _) = Archive::open(&bytes).unwrap();
-    let mut visits = 0;
-    archive
-        .for_each_xhtml_body(|index, _, body| {
-            assert_eq!(index, 0);
-            assert_eq!(body.text(), Some("café"));
-            visits += 1;
-            Ok(())
-        })
-        .unwrap();
-    assert_eq!(visits, 1);
+    for (bom, little_endian) in [([0xff, 0xfe], true), ([0xfe, 0xff], false)] {
+        let chapter_bytes = bom
+            .into_iter()
+            .chain(chapter.encode_utf16().flat_map(move |unit| {
+                if little_endian {
+                    unit.to_le_bytes()
+                } else {
+                    unit.to_be_bytes()
+                }
+            }))
+            .collect::<Vec<_>>();
+        let bytes = book(
+            r#"<item id="foreign" href="image.svg" media-type="image/svg+xml" fallback="text"/>
+               <item id="text" href="text.xhtml" media-type="application/xhtml+xml"/>"#,
+            r#"<itemref idref="foreign"/>"#,
+            &[("OPS/package/text.xhtml", &chapter_bytes)],
+        );
+        let (mut archive, _) = Archive::open(&bytes).unwrap();
+        let mut visits = 0;
+        archive
+            .for_each_xhtml_body(|index, _, body| {
+                assert_eq!(index, 0);
+                assert_eq!(body.text(), Some("café"));
+                visits += 1;
+                Ok(())
+            })
+            .unwrap();
+        assert_eq!(visits, 1);
+    }
 }
 
 #[test]
