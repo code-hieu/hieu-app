@@ -70,6 +70,51 @@ fn noise() -> impl Strategy<Value = String> {
     .prop_map(|chars| chars.into_iter().collect::<String>())
 }
 
+#[test]
+fn redacts_common_secret_markers_and_exposes_sanitized_text() {
+    let message = ProviderMessage::sanitize("Bearer abc123", &[]);
+    assert_eq!(message.as_str(), "[redacted]");
+    assert_eq!(AsRef::<str>::as_ref(&message), "[redacted]");
+    assert_eq!(format!("{message}"), "[redacted]");
+}
+
+#[test]
+fn common_secret_markers_respect_word_boundaries_and_delimiters() {
+    let cases = [
+        ("fooBearer abc123", "fooBearer abc123"),
+        ("a_Bearer abc123", "a_Bearer abc123"),
+        ("a-Bearer abc123", "a-Bearer abc123"),
+        ("Bearer abc123,rest", "[redacted],rest"),
+        ("sk-abc'def", "[redacted]'def"),
+        ("Bearer abc123;rest", "[redacted];rest"),
+        ("Bearer abc123)rest", "[redacted])rest"),
+    ];
+    for (raw, expected) in cases {
+        assert_eq!(
+            ProviderMessage::sanitize(raw, &[]).as_str(),
+            expected,
+            "raw: {raw}"
+        );
+    }
+}
+
+#[test]
+fn strips_osc_ansi_escapes_with_bel_and_st_terminators() {
+    for raw in [
+        "\u{1b}]0;title\u{07}error",
+        "\u{1b}]0;title\u{1b}\\error",
+        "\u{1b}]0;a\\\\b\u{07}error",
+        "\u{1b}]0;unterminated",
+    ] {
+        let expected = if raw.contains("error") { "error" } else { "" };
+        assert_eq!(
+            ProviderMessage::sanitize(raw, &[]).as_str(),
+            expected,
+            "raw: {raw:?}"
+        );
+    }
+}
+
 proptest! {
     #[test]
     fn sanitized_output_is_bounded(
