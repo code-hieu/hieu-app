@@ -11,7 +11,7 @@ fn step(index: u32, id: Option<&str>) -> Step {
 }
 use crate::LanguageTag;
 
-use super::{Archive, EpubError};
+use super::{Archive, EpubError, resolve_path};
 
 const CONTAINER: &str = r#"<container xmlns="urn:oasis:names:tc:opendocument:xmlns:container">
     <rootfiles><rootfile full-path="OPS/package/book.opf" media-type="application/oebps-package+xml"/></rootfiles>
@@ -238,6 +238,30 @@ fn reports_invalid_entries_and_rejects_nonlocal_resource_paths() {
             archive.for_each_xhtml_body(|_, _, _| Ok(())),
             Err(EpubError::Path(path)) if path == href
         ));
+    }
+}
+
+#[test]
+fn resolve_path_normalizes_and_rejects_unsafe_paths() {
+    let base = "OPS/package/book.opf";
+    assert_eq!(
+        resolve_path(base, "dir/./chapter.xhtml").unwrap(),
+        "OPS/package/dir/chapter.xhtml",
+    );
+    for href in [
+        "",
+        "/absolute.xhtml",
+        "dir//chapter.xhtml",
+        "dir/",
+        "http:foo.xhtml",
+        "a%2Fb.xhtml",
+        "a%5Cb.xhtml",
+        "a%00b.xhtml",
+    ] {
+        assert!(
+            matches!(resolve_path(base, href), Err(EpubError::Path(path)) if path == href),
+            "expected {href:?} to be rejected",
+        );
     }
 }
 
