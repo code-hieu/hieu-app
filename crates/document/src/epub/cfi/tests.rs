@@ -315,6 +315,20 @@ fn rejects_character_offset_without_content_path() {
 }
 
 #[test]
+fn accepts_parameterized_empty_step_assertions() {
+    let parsed = EpubCfi::parse("epubcfi(/6[;vnd.foo=1]/4!/2)").unwrap();
+    assert_eq!(parsed.to_string(), "epubcfi(/6/4!/2)");
+
+    assert!(matches!(
+        EpubCfi::parse("epubcfi(/6[;s=a]/4)"),
+        Err(CfiParseError::Invalid {
+            reason: "side bias requires a character offset",
+            ..
+        })
+    ));
+}
+
+#[test]
 fn reports_unsupported_cfi_features() {
     for (input, feature) in [
         ("epubcfi(/6/4!/4/2/1~1.5)", "temporal CFI offset"),
