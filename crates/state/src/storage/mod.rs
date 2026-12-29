@@ -143,7 +143,7 @@ pub trait EventStorage {
     type BackendError;
 
     /// Reads the store metadata, if initialized.
-    fn metadata(&self) -> Result<Option<StoreMetadata>, StorageError<Self::BackendError>>;
+    fn metadata(&mut self) -> Result<Option<StoreMetadata>, StorageError<Self::BackendError>>;
 
     /// Inserts metadata if absent and returns the active metadata.
     ///
@@ -181,12 +181,14 @@ pub trait EventStorage {
     ) -> Result<RemoteInsert, StorageError<Self::BackendError>>;
 
     /// Looks up an event by its author and sequence.
-    fn event(&self, key: EventKey)
-    -> Result<Option<StoredEvent>, StorageError<Self::BackendError>>;
+    fn event(
+        &mut self,
+        key: EventKey,
+    ) -> Result<Option<StoredEvent>, StorageError<Self::BackendError>>;
 
     /// Looks up an event by content hash.
     fn event_by_hash(
-        &self,
+        &mut self,
         hash: EventHash,
     ) -> Result<Option<StoredEvent>, StorageError<Self::BackendError>>;
 
@@ -194,7 +196,7 @@ pub trait EventStorage {
     ///
     /// If `after` is supplied, only sequences greater than it are returned.
     fn actor_events(
-        &self,
+        &mut self,
         actor: ActorId,
         after: Option<ActorSeq>,
         limit: usize,

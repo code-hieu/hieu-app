@@ -83,8 +83,8 @@ pub(crate) fn local_appends_allocate_contiguous_sequence_and_lamport_values<F: S
         Some(ActorSeq::new(2).unwrap())
     );
     assert_eq!(store.metadata().unwrap().lamport().get(), 2);
-    assert_eq!(store.storage().event(first.key()).unwrap(), Some(first));
-    assert_eq!(store.storage().event(second.key()).unwrap(), Some(second));
+    assert_eq!(store.storage.event(first.key()).unwrap(), Some(first));
+    assert_eq!(store.storage.event(second.key()).unwrap(), Some(second));
 }
 
 pub(crate) fn reopen_retains_existing_metadata_and_sequence<F: StorageFactory>(mut factory: F)
@@ -133,7 +133,7 @@ pub(crate) fn fork_uses_a_new_actor_and_resets_only_local_sequence<F: StorageFac
     assert_eq!(new_event.key().seq().get(), 1);
     assert_eq!(new_event.envelope().lamport().get(), 2);
     assert_eq!(
-        store.storage().event(old_event.key()).unwrap(),
+        store.storage.event(old_event.key()).unwrap(),
         Some(old_event)
     );
 }
@@ -173,7 +173,7 @@ where
     assert_eq!(store.metadata().unwrap(), max_lamport);
     assert!(
         store
-            .storage()
+            .storage
             .actor_events(actor, None, 10)
             .unwrap()
             .is_empty()
@@ -198,7 +198,7 @@ pub(crate) fn encoding_failure_does_not_consume_sequence_or_lamport<F: StorageFa
     assert_eq!(store.metadata().unwrap(), initial);
     assert!(
         store
-            .storage()
+            .storage
             .actor_events(actor, None, 10)
             .unwrap()
             .is_empty()
@@ -246,7 +246,7 @@ where
     assert_eq!(metadata.lamport().get(), 5);
     assert_eq!(
         store
-            .storage()
+            .storage
             .event_by_hash(remote.hash())
             .unwrap()
             .unwrap()
@@ -254,7 +254,7 @@ where
         remote.body()
     );
     assert_eq!(
-        store.storage().event(local_event.key()).unwrap(),
+        store.storage.event(local_event.key()).unwrap(),
         Some(local_event)
     );
 }
@@ -289,7 +289,7 @@ pub(crate) fn remote_duplicate_and_conflict_leave_metadata_unchanged<F: StorageF
     assert_eq!(store.metadata().unwrap(), metadata);
     assert_eq!(
         store
-            .storage()
+            .storage
             .event_by_hash(remote.hash())
             .unwrap()
             .unwrap()
@@ -316,7 +316,7 @@ where
     assert_eq!(store.metadata().unwrap(), metadata);
     assert!(
         store
-            .storage()
+            .storage
             .actor_events(local_actor, None, 10)
             .unwrap()
             .is_empty()
@@ -348,7 +348,7 @@ pub(crate) fn remote_events_must_verify_and_decode_before_mutation<F: StorageFac
     assert_eq!(store.metadata().unwrap(), metadata);
     assert!(
         store
-            .storage()
+            .storage
             .actor_events(remote_actor, None, 10)
             .unwrap()
             .is_empty()
@@ -619,7 +619,7 @@ where
 
     let storage = store.into_storage();
     let reopened_actor = crate::ActorId::generate();
-    let reopened = EventStore::open(storage, reopened_actor).unwrap();
+    let mut reopened = EventStore::open(storage, reopened_actor).unwrap();
     let metadata = reopened.metadata().unwrap();
     assert_eq!(metadata.local_actor(), local_actor);
     assert_eq!(metadata.last_local_seq(), Some(ActorSeq::new(2).unwrap()));

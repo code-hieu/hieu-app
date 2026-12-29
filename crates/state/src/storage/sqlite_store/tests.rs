@@ -222,3 +222,39 @@ fn event_rows_round_trip_and_validate_their_body_hash_and_key() {
         Err(SqliteStorageError::CorruptData(_))
     ));
 }
+
+#[test]
+fn metadata_is_none_until_initialized_and_initialization_is_idempotent() {
+    let mut storage = SqliteEventStorage::open_in_memory().unwrap();
+    assert_eq!(storage.metadata().unwrap(), None);
+
+    let actor = actor_from_bytes([1; 16]);
+    let initial = crate::StoreMetadata::new(actor).with_lamport(LamportCounter::new(5).unwrap());
+    assert_eq!(storage.initialize_metadata(initial).unwrap(), initial);
+
+    let other = crate::StoreMetadata::new(actor_from_bytes([2; 16]));
+    assert_eq!(storage.initialize_metadata(other).unwrap(), initial);
+    assert_eq!(storage.metadata().unwrap(), Some(initial));
+}
+
+#[test]
+fn metadata_replacement_requires_the_expected_value() {
+    let mut storage = SqliteEventStorage::open_in_memory().unwrap();
+    let actor = actor_from_bytes([1; 16]);
+    let initial = crate::StoreMetadata::new(actor);
+    storage.initialize_metadata(initial).unwrap();
+
+    let updated = initial
+        .after_local_event(ActorSeq::new(3).unwrap(), LamportCounter::new(7).unwrap())
+        .with_lamport(LamportCounter::new(9).unwrap());
+    let wrong = crate::StoreMetadata::new(actor_from_bytes([2; 16]));
+
+    assert!(matches!(
+        storage.replace_metadata(wrong, updated),
+        Err(StorageError::MetadataMismatch)
+    ));
+    assert_eq!(storage.metadata().unwrap(), Some(initial));
+
+    storage.replace_metadata(initial, updated).unwrap();
+    assert_eq!(storage.metadata().unwrap(), Some(updated));
+}

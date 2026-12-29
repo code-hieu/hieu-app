@@ -29,7 +29,7 @@ impl<S: EventStorage> EventStore<S> {
     }
 
     /// Returns the current persistent store metadata.
-    pub fn metadata(&self) -> Result<StoreMetadata, EventStoreError<S::BackendError>> {
+    pub fn metadata(&mut self) -> Result<StoreMetadata, EventStoreError<S::BackendError>> {
         Ok(self
             .storage
             .metadata()?
@@ -116,7 +116,7 @@ impl<S: EventStorage> EventStore<S> {
 
     /// Looks up a stored event by its actor and sequence.
     pub fn event(
-        &self,
+        &mut self,
         key: EventKey,
     ) -> Result<Option<StoredEvent>, EventStoreError<S::BackendError>> {
         Ok(self.storage.event(key)?)
@@ -124,7 +124,7 @@ impl<S: EventStorage> EventStore<S> {
 
     /// Looks up a stored event by its content hash.
     pub fn event_by_hash(
-        &self,
+        &mut self,
         hash: EventHash,
     ) -> Result<Option<StoredEvent>, EventStoreError<S::BackendError>> {
         Ok(self.storage.event_by_hash(hash)?)
@@ -132,7 +132,7 @@ impl<S: EventStorage> EventStore<S> {
 
     /// Returns ordered events for one actor, optionally after a sequence.
     pub fn actor_events(
-        &self,
+        &mut self,
         actor: ActorId,
         after: Option<ActorSeq>,
         limit: usize,

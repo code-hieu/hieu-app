@@ -7,12 +7,15 @@ mod schema;
 
 use std::path::Path;
 
+use diesel::OptionalExtension;
 use diesel::prelude::*;
 use diesel::sqlite::SqliteConnection;
 use diesel_migrations::{EmbeddedMigrations, MigrationHarness, embed_migrations};
 use thiserror::Error;
 
 use crate::{ActorId, ActorSeq, EventHash, EventKey, LamportCounter, decode_event};
+
+use self::schema::event_store_metadata;
 
 use crate::storage::{EventStorage, RemoteInsert, StorageError, StoreMetadata, StoredEvent};
 
@@ -155,6 +158,56 @@ fn decode_array<const N: usize>(bytes: &[u8], field: &str) -> Result<[u8; N], Sq
     })
 }
 
+impl From<SqliteStorageError> for StorageError<SqliteStorageError> {
+    fn from(error: SqliteStorageError) -> Self {
+        Self::Backend(error)
+    }
+}
+
+impl From<diesel::result::Error> for StorageError<SqliteStorageError> {
+    fn from(error: diesel::result::Error) -> Self {
+        Self::Backend(SqliteStorageError::Diesel(error))
+    }
+}
+
+fn read_metadata(
+    connection: &mut SqliteConnection,
+) -> Result<Option<StoreMetadata>, SqliteStorageError> {
+    let row = event_store_metadata::table
+        .select((
+            event_store_metadata::local_actor,
+            event_store_metadata::last_local_seq,
+            event_store_metadata::lamport,
+        ))
+        .filter(event_store_metadata::singleton.eq(1))
+        .first::<(Vec<u8>, Option<i64>, i64)>(connection)
+        .optional()?;
+    row.map(|(local_actor, last_local_seq, lamport)| {
+        SqliteMetadataRow {
+            local_actor,
+            last_local_seq,
+            lamport,
+        }
+        .into_metadata()
+    })
+    .transpose()
+}
+
+fn write_metadata(
+    connection: &mut SqliteConnection,
+    metadata: &StoreMetadata,
+) -> Result<(), diesel::result::Error> {
+    let row = SqliteMetadataRow::from_metadata(metadata);
+    diesel::update(event_store_metadata::table.filter(event_store_metadata::singleton.eq(1)))
+        .set((
+            event_store_metadata::local_actor.eq(row.local_actor),
+            event_store_metadata::last_local_seq.eq(row.last_local_seq),
+            event_store_metadata::lamport.eq(row.lamport),
+        ))
+        .execute(connection)?;
+    Ok(())
+}
+
 /// SQLite-backed event storage.
 pub struct SqliteEventStorage {
     connection: SqliteConnection,
@@ -186,23 +239,47 @@ impl SqliteEventStorage {
 impl EventStorage for SqliteEventStorage {
     type BackendError = SqliteStorageError;
 
-    fn metadata(&self) -> Result<Option<StoreMetadata>, StorageError<Self::BackendError>> {
-        todo!("SQLite event storage is not implemented")
+    fn metadata(&mut self) -> Result<Option<StoreMetadata>, StorageError<Self::BackendError>> {
+        Ok(read_metadata(&mut self.connection)?)
     }
 
     fn initialize_metadata(
         &mut self,
-        _metadata: StoreMetadata,
+        metadata: StoreMetadata,
     ) -> Result<StoreMetadata, StorageError<Self::BackendError>> {
-        todo!("SQLite event storage is not implemented")
+        self.connection.transaction(
+            |connection| -> Result<StoreMetadata, StorageError<SqliteStorageError>> {
+                if let Some(existing) = read_metadata(connection)? {
+                    return Ok(existing);
+                }
+                let row = SqliteMetadataRow::from_metadata(&metadata);
+                diesel::insert_into(event_store_metadata::table)
+                    .values((
+                        event_store_metadata::singleton.eq(1),
+                        event_store_metadata::local_actor.eq(row.local_actor),
+                        event_store_metadata::last_local_seq.eq(row.last_local_seq),
+                        event_store_metadata::lamport.eq(row.lamport),
+                    ))
+                    .execute(connection)?;
+                Ok(metadata)
+            },
+        )
     }
 
     fn replace_metadata(
         &mut self,
-        _expected: StoreMetadata,
-        _updated: StoreMetadata,
+        expected: StoreMetadata,
+        updated: StoreMetadata,
     ) -> Result<(), StorageError<Self::BackendError>> {
-        todo!("SQLite event storage is not implemented")
+        self.connection.transaction(
+            |connection| -> Result<(), StorageError<SqliteStorageError>> {
+                if read_metadata(connection)? != Some(expected) {
+                    return Err(StorageError::MetadataMismatch);
+                }
+                write_metadata(connection, &updated)?;
+                Ok(())
+            },
+        )
     }
 
     fn append_local(
@@ -223,21 +300,21 @@ impl EventStorage for SqliteEventStorage {
     }
 
     fn event(
-        &self,
+        &mut self,
         _key: EventKey,
     ) -> Result<Option<StoredEvent>, StorageError<Self::BackendError>> {
         todo!("SQLite event storage is not implemented")
     }
 
     fn event_by_hash(
-        &self,
+        &mut self,
         _hash: EventHash,
     ) -> Result<Option<StoredEvent>, StorageError<Self::BackendError>> {
         todo!("SQLite event storage is not implemented")
     }
 
     fn actor_events(
-        &self,
+        &mut self,
         _actor: ActorId,
         _after: Option<ActorSeq>,
         _limit: usize,

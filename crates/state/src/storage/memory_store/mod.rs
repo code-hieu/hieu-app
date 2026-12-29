@@ -25,7 +25,7 @@ impl MemoryEventStorage {
 impl EventStorage for MemoryEventStorage {
     type BackendError = std::convert::Infallible;
 
-    fn metadata(&self) -> Result<Option<StoreMetadata>, StorageError<Self::BackendError>> {
+    fn metadata(&mut self) -> Result<Option<StoreMetadata>, StorageError<Self::BackendError>> {
         Ok(self.metadata)
     }
 
@@ -99,14 +99,14 @@ impl EventStorage for MemoryEventStorage {
     }
 
     fn event(
-        &self,
+        &mut self,
         key: EventKey,
     ) -> Result<Option<StoredEvent>, StorageError<Self::BackendError>> {
         Ok(self.events.get(&key).cloned())
     }
 
     fn event_by_hash(
-        &self,
+        &mut self,
         hash: EventHash,
     ) -> Result<Option<StoredEvent>, StorageError<Self::BackendError>> {
         Ok(self
@@ -117,7 +117,7 @@ impl EventStorage for MemoryEventStorage {
     }
 
     fn actor_events(
-        &self,
+        &mut self,
         actor: ActorId,
         after: Option<ActorSeq>,
         limit: usize,
