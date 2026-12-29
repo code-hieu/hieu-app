@@ -49,11 +49,18 @@ fn new_sets_gemini_defaults() {
 
 #[test]
 fn builders_set_generation_options() {
+    let mut extra_headers = HeaderMap::new();
+    extra_headers.insert("x-secret-header", HeaderValue::from_static("header-secret"));
     let config = GeminiConfig::new(endpoint(), "gemini-test")
         .with_api_key("secret")
+        .with_extra_headers(extra_headers)
         .with_temperature(0.25)
         .with_max_output_tokens(1024);
 
+    assert_eq!(
+        config.extra_headers().get("x-secret-header").unwrap(),
+        "header-secret"
+    );
     assert_eq!(config.temperature(), Some(0.25));
     assert_eq!(config.max_output_tokens(), Some(1024));
 }

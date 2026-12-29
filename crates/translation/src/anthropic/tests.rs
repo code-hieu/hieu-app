@@ -38,6 +38,7 @@ fn new_uses_the_supplied_max_tokens_and_api_defaults() {
     assert!(config.extra_headers().is_empty());
     assert_eq!(config.max_tokens(), 2048);
     assert_eq!(config.temperature(), Some(0.0));
+    assert_eq!(config.clone().without_temperature().temperature(), None);
     assert_eq!(config.anthropic_version(), "2023-06-01");
 }
 
@@ -49,6 +50,11 @@ fn debug_redacts_secrets_and_header_values() {
         .with_api_key("api-secret")
         .with_extra_headers(extra_headers)
         .with_temperature(0.25);
+
+    assert_eq!(
+        config.extra_headers().get("x-secret-header").unwrap(),
+        "header-secret"
+    );
 
     let debug = format!("{config:?}");
 

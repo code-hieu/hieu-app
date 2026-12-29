@@ -37,6 +37,7 @@ fn new_sets_local_friendly_defaults() {
     assert_eq!(config.api_key, None);
     assert!(config.extra_headers().is_empty());
     assert_eq!(config.temperature(), Some(0.0));
+    assert_eq!(config.without_temperature().temperature(), None);
 }
 
 #[test]
@@ -47,6 +48,11 @@ fn debug_redacts_secrets_and_header_values() {
         .with_api_key("api-secret")
         .with_extra_headers(extra_headers)
         .with_temperature(0.2);
+
+    assert_eq!(
+        config.extra_headers().get("x-secret-header").unwrap(),
+        "header-secret"
+    );
 
     let debug = format!("{config:?}");
 
