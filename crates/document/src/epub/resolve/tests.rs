@@ -166,6 +166,68 @@ fn resolves_text_assertions_across_element_boundaries() {
 }
 
 #[test]
+fn rejects_mismatched_after_text_assertions() {
+    let document = single_body(r#"<p id="p">alpha</p>"#);
+    let wrong_after = EpubCfi::parse("epubcfi(/6/2!/2/2[p]/1:2[al,zz])").unwrap();
+    assert!(matches!(
+        document.resolve_cfi(&wrong_after),
+        Err(CfiResolveError::TextAssertionMismatch)
+    ));
+}
+
+#[test]
+fn skips_non_rendered_elements_and_foreign_namespaces() {
+    for body in [
+        "<p>before<script>ignored</script>after</p>",
+        "<p>before<style>ignored</style>after</p>",
+        r#"<p>before<foreign xmlns="urn:example">ignored</foreign>after</p>"#,
+    ] {
+        let document = single_body(body);
+        let extracted = document.extract().unwrap();
+        let piece = extracted.piece(PieceId::new(0)).unwrap();
+        assert_eq!(piece.text(), "beforeafter", "body: {body}");
+
+        let skipped = EpubCfi::parse("epubcfi(/6/2!/2/2/2)").unwrap();
+        assert!(
+            matches!(
+                document.resolve_cfi(&skipped),
+                Err(CfiResolveError::NotAddressable)
+            ),
+            "body: {body}",
+        );
+    }
+}
+
+#[test]
+fn void_elements_do_not_index_children() {
+    for tag in ["br", "hr"] {
+        let body = format!("<p>a<{tag}>b</{tag}>c</p>");
+        let document = single_body(&body);
+        let child = EpubCfi::parse("epubcfi(/6/2!/2/2/2/1:0)").unwrap();
+        assert!(
+            matches!(
+                document.resolve_cfi(&child),
+                Err(CfiResolveError::ContentNotFound)
+            ),
+            "tag: {tag}",
+        );
+    }
+}
+
+#[test]
+fn text_assertions_preserve_collapsed_whitespace() {
+    let document = single_body("<p>alpha beta</p>");
+    let wrong = EpubCfi::parse("epubcfi(/6/2!/2/2/1:5[alpha,beta])").unwrap();
+    assert!(matches!(
+        document.resolve_cfi(&wrong),
+        Err(CfiResolveError::TextAssertionMismatch)
+    ));
+
+    let right = EpubCfi::parse("epubcfi(/6/2!/2/2/1:5[alpha, beta])").unwrap();
+    assert!(document.resolve_cfi(&right).is_ok());
+}
+
+#[test]
 fn reports_missing_unaddressable_and_invalid_paths() {
     let document = single_body(r#"<p><span hidden="hidden">hidden</span>visible</p>"#);
     let missing = EpubCfi::parse("epubcfi(/6/2!/2/2/8/1:0)").unwrap();
