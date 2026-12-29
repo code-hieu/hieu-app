@@ -61,6 +61,28 @@ async fn reads_error_bodies_up_to_the_byte_limit() {
     mock.assert_async().await;
 }
 
+#[tokio::test]
+async fn reads_error_bodies_above_mutated_byte_limit_constants() {
+    let mut server = mockito::Server::new_async().await;
+    let body = "x".repeat(4 * 1024);
+    let mock = server
+        .mock("GET", "/error")
+        .with_status(502)
+        .with_body(&body)
+        .create_async()
+        .await;
+
+    let response = reqwest::Client::new()
+        .get(format!("{}/error", server.url()))
+        .send()
+        .await
+        .unwrap();
+    let error_body = read_error_body(response).await;
+
+    assert_eq!(error_body.body, body);
+    mock.assert_async().await;
+}
+
 #[test]
 fn collects_configured_sensitive_values() {
     let mut headers = HeaderMap::new();
