@@ -331,6 +331,40 @@ fn find_spine_matches_optional_id_assertions() {
 }
 
 #[test]
+fn read_xml_enforces_entry_limits_and_remaining_budget() {
+    let mut zip = ZipWriter::new(Cursor::new(Vec::new()));
+    for (path, contents) in [
+        ("exact.xml", b"0123456789".as_slice()),
+        ("over.xml", b"0123456789a".as_slice()),
+        ("next.xml", b"x".as_slice()),
+    ] {
+        zip.start_file(path, SimpleFileOptions::default()).unwrap();
+        zip.write_all(contents).unwrap();
+    }
+    let bytes = zip.finish().unwrap().into_inner();
+
+    let mut entries = Entries {
+        zip: zip::ZipArchive::new(Cursor::new(bytes.as_slice())).unwrap(),
+        remaining: 10,
+    };
+    assert_eq!(entries.read_xml("exact.xml").unwrap(), "0123456789");
+    assert_eq!(entries.remaining, 0);
+    assert!(matches!(
+        entries.read_xml("next.xml"),
+        Err(EpubError::Limit(path)) if path == "next.xml"
+    ));
+
+    let mut entries = Entries {
+        zip: zip::ZipArchive::new(Cursor::new(bytes.as_slice())).unwrap(),
+        remaining: 10,
+    };
+    assert!(matches!(
+        entries.read_xml("over.xml"),
+        Err(EpubError::Limit(path)) if path == "over.xml"
+    ));
+}
+
+#[test]
 fn parse_xml_accepts_legacy_doctypes_after_prolog_events() {
     for prefix in [
         r#"<?xml version="1.0"?>"#,
