@@ -329,6 +329,22 @@ fn accepts_parameterized_empty_step_assertions() {
 }
 
 #[test]
+fn rejects_unescaped_parentheses_in_assertions() {
+    for input in ["epubcfi(/6[abc(d])", "epubcfi(/6[abc)d])"] {
+        assert!(
+            matches!(
+                EpubCfi::parse(input),
+                Err(CfiParseError::Invalid {
+                    reason: "unescaped parenthesis in assertion",
+                    ..
+                })
+            ),
+            "expected unescaped parenthesis error for {input:?}"
+        );
+    }
+}
+
+#[test]
 fn reports_unsupported_cfi_features() {
     for (input, feature) in [
         ("epubcfi(/6/4!/4/2/1~1.5)", "temporal CFI offset"),
