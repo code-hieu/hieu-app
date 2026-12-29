@@ -76,4 +76,31 @@ exclude_re = [
     # validation, storage, or codec behavior.
     'crates/state/src/events/envelope/kind/mod.rs:17:9: replace <impl fmt::Display for SchemaVersion>::fmt',
     'crates/state/src/events/envelope/payload/mod.rs:75:9: replace <impl fmt::Display for PayloadError>::fmt',
+
+    # translation EndpointTemplate::parse: && binds tighter than ||, so these
+    # mutations leave the earlier whitespace/URL validation intact.
+    'crates/translation/src/endpoint/mod.rs:30:13: replace \|\| with && in EndpointTemplate::parse',
+    'crates/translation/src/endpoint/mod.rs:43:30: replace \|\| with && in EndpointTemplate::parse',
+
+    # read_error_body: take = chunk.len().min(remaining), so take < chunk.len()
+    # always implies bytes.len() == MAX_ERROR_BODY_BYTES after extending; the
+    # loop-break conditions are equivalent.
+    'crates/translation/src/http/mod.rs:55:23: replace < with <= in read_error_body',
+    'crates/translation/src/http/mod.rs:61:39: replace \|\| with && in read_error_body',
+    'crates/translation/src/http/mod.rs:61:25: replace < with > in read_error_body',
+
+    # redact_pieces: <= only appends an extra empty Piece::Text(""), which
+    # render_bounded renders identically.
+    'crates/translation/src/error/message.rs:92:27: replace < with <= in redact_pieces',
+    'crates/translation/src/error/message.rs:103:19: replace < with <= in redact_pieces',
+
+    # redact_pieces / common_token_match: these mutations stop advancing the
+    # position or token length and cause the test suite to hang.
+    'crates/translation/src/error/message.rs:96:22: replace \+= with -= in redact_pieces',
+    'crates/translation/src/error/message.rs:96:22: replace \+= with \*= in redact_pieces',
+    'crates/translation/src/error/message.rs:100:22: replace \+= with -= in redact_pieces',
+    'crates/translation/src/error/message.rs:100:22: replace \+= with \*= in redact_pieces',
+    'crates/translation/src/error/message.rs:114:42: replace && with \|\| in common_token_match',
+    'crates/translation/src/error/message.rs:110:5: replace common_token_match -> Option<usize> with Some\(0\)',
+    'crates/translation/src/error/message.rs:136:21: replace \+ with - in common_token_match',
 ]
