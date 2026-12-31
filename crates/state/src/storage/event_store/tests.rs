@@ -6,7 +6,7 @@ use super::{EventStore, EventStoreError};
 use crate::storage::tests::StorageFactory;
 use crate::{
     ActorSeq, EventCodecError, EventDescriptor, EventPayload, EventStorage, EventType, EventValue,
-    LamportCounter, PayloadError, SchemaVersion, decode_event, verify_event_body,
+    LamportCounter, LogPosition, PayloadError, SchemaVersion, decode_event, verify_event_body,
 };
 
 #[derive(Debug, PartialEq, Eq)]
@@ -95,15 +95,32 @@ where
 
     let actor = crate::ActorId::generate();
     let mut store = EventStore::open(storage, actor).unwrap();
-    store.append(&TextPayload("first".to_owned())).unwrap();
+    let first = store.append(&TextPayload("first".to_owned())).unwrap();
     let storage = store.into_storage();
 
     let other_actor = crate::ActorId::generate();
     let mut reopened = EventStore::open(storage, other_actor).unwrap();
     assert_eq!(reopened.metadata().unwrap().local_actor(), actor);
+    assert_eq!(
+        reopened.metadata().unwrap().log_head(),
+        LogPosition::first()
+    );
+    let log = reopened.events_after(LogPosition::zero(), 10).unwrap();
+    assert_eq!(log.len(), 1);
+    assert_eq!(log[0].position(), LogPosition::first());
+    assert_eq!(log[0].event(), &first);
+
     let second = reopened.append(&TextPayload("second".to_owned())).unwrap();
     assert_eq!(second.key().seq().get(), 2);
     assert_eq!(second.envelope().lamport().get(), 2);
+    assert_eq!(
+        reopened.metadata().unwrap().log_head(),
+        LogPosition::new(2).unwrap()
+    );
+    let log = reopened.events_after(LogPosition::first(), 10).unwrap();
+    assert_eq!(log.len(), 1);
+    assert_eq!(log[0].position(), LogPosition::new(2).unwrap());
+    assert_eq!(log[0].event(), &second);
 }
 
 pub(crate) fn fork_uses_a_new_actor_and_resets_only_local_sequence<F: StorageFactory>(
@@ -624,6 +641,20 @@ where
     assert_eq!(metadata.local_actor(), local_actor);
     assert_eq!(metadata.last_local_seq(), Some(ActorSeq::new(2).unwrap()));
     assert_eq!(metadata.lamport().get(), 6);
+    assert_eq!(metadata.log_head(), LogPosition::new(3).unwrap());
+    let log = reopened.events_after(LogPosition::zero(), 10).unwrap();
+    let positions: Vec<_> = log.iter().map(|logged| logged.position()).collect();
+    assert_eq!(
+        positions,
+        [
+            LogPosition::new(1).unwrap(),
+            LogPosition::new(2).unwrap(),
+            LogPosition::new(3).unwrap(),
+        ]
+    );
+    assert_eq!(log[0].event(), &first_local);
+    assert_eq!(log[1].event().hash(), remote.hash());
+    assert_eq!(log[2].event(), &second_local);
     assert_eq!(
         reopened.event(first_local.key()).unwrap(),
         Some(first_local)
@@ -718,6 +749,112 @@ where
         verify_event_body(stored.body(), stored.hash()).unwrap();
     }
     assert_eq!(store.event(local.key()).unwrap(), Some(local));
+}
+
+pub(crate) fn positions_are_shared_and_failures_do_not_consume_them<F: StorageFactory>(
+    mut factory: F,
+) where
+    <F::Storage as EventStorage>::BackendError: Debug,
+{
+    let (storage, _guard) = factory.create();
+    let local_actor = crate::ActorId::generate();
+    let remote_actor = crate::ActorId::generate();
+    let mut store = EventStore::open(storage, local_actor).unwrap();
+
+    let first = store.append(&TextPayload("first".to_owned())).unwrap();
+    assert_eq!(store.metadata().unwrap().log_head(), LogPosition::first());
+
+    let remote = encoded_remote_event(remote_actor, 1, 5, "remote");
+    assert_eq!(
+        store.accept_remote(remote.body(), remote.hash()).unwrap(),
+        crate::RemoteInsert::Inserted(LogPosition::new(2).unwrap())
+    );
+    let metadata = store.metadata().unwrap();
+    assert_eq!(metadata.log_head(), LogPosition::new(2).unwrap());
+
+    assert_eq!(
+        store.accept_remote(remote.body(), remote.hash()).unwrap(),
+        crate::RemoteInsert::AlreadyPresent
+    );
+    assert_eq!(store.metadata().unwrap(), metadata);
+
+    let conflict = encoded_remote_event(remote_actor, 1, 9, "conflict");
+    assert_eq!(
+        store
+            .accept_remote(conflict.body(), conflict.hash())
+            .unwrap(),
+        crate::RemoteInsert::Conflict
+    );
+    assert_eq!(store.metadata().unwrap(), metadata);
+
+    let wrong_hash = crate::EventHash::from_bytes([0; 32]);
+    assert!(matches!(
+        store.accept_remote(remote.body(), wrong_hash),
+        Err(EventStoreError::Hash(_))
+    ));
+    assert!(matches!(
+        store.append(&DeepPayload),
+        Err(EventStoreError::Codec(EventCodecError::DepthLimit { .. }))
+    ));
+    assert_eq!(store.metadata().unwrap(), metadata);
+
+    let second = store.append(&TextPayload("second".to_owned())).unwrap();
+    assert_eq!(second.key().seq().get(), 2);
+    assert_eq!(second.envelope().lamport().get(), 6);
+    assert_eq!(
+        store.metadata().unwrap().log_head(),
+        LogPosition::new(3).unwrap()
+    );
+
+    let log = store.events_after(LogPosition::zero(), 10).unwrap();
+    assert_eq!(log.len(), 3);
+    assert_eq!(log[0].position(), LogPosition::first());
+    assert_eq!(log[0].event(), &first);
+    assert_eq!(log[1].position(), LogPosition::new(2).unwrap());
+    assert_eq!(log[1].event().hash(), remote.hash());
+    assert_eq!(log[2].position(), LogPosition::new(3).unwrap());
+    assert_eq!(log[2].event(), &second);
+
+    let page = store.events_after(LogPosition::first(), 1).unwrap();
+    assert_eq!(page.len(), 1);
+    assert_eq!(page[0].position(), LogPosition::new(2).unwrap());
+}
+
+pub(crate) fn exhausted_log_position_fails_before_storage_changes<F: StorageFactory>(mut factory: F)
+where
+    <F::Storage as EventStorage>::BackendError: Debug,
+{
+    let (storage, _guard) = factory.create();
+    let actor = crate::ActorId::generate();
+    let mut store = EventStore::open(storage, actor).unwrap();
+    let current = store.metadata().unwrap();
+    let exhausted = crate::StoreMetadata::from_parts(
+        current.local_actor(),
+        current.last_local_seq(),
+        current.lamport(),
+        LogPosition::new(i64::MAX as u64).unwrap(),
+    );
+    store.storage.replace_metadata(current, exhausted).unwrap();
+
+    assert!(matches!(
+        store.append(&TextPayload("local".to_owned())),
+        Err(EventStoreError::LogPositionExhausted)
+    ));
+    assert_eq!(store.metadata().unwrap(), exhausted);
+
+    let remote_actor = crate::ActorId::generate();
+    let remote = encoded_remote_event(remote_actor, 1, 1, "remote");
+    assert!(matches!(
+        store.accept_remote(remote.body(), remote.hash()),
+        Err(EventStoreError::LogPositionExhausted)
+    ));
+    assert_eq!(store.metadata().unwrap(), exhausted);
+    assert!(
+        store
+            .events_after(LogPosition::zero(), 10)
+            .unwrap()
+            .is_empty()
+    );
 }
 
 #[derive(Debug, Clone)]

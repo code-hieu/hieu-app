@@ -414,6 +414,194 @@ where
     assert_eq!(after[0].key().seq().get(), base + 2);
 }
 
+fn positions_are_shared_ordered_and_paginated<F>(mut factory: F)
+where
+    F: StorageFactory,
+    <F::Storage as EventStorage>::BackendError: Debug,
+{
+    let (mut storage, _guard) = factory.create();
+    let local_actor = crate::ActorId::generate();
+    let remote_actor = crate::ActorId::generate();
+    let initial = StoreMetadata::new(local_actor);
+    storage.initialize_metadata(initial).unwrap();
+    let mut metadata = initial;
+
+    let local_first = stored_event_for(local_actor, 1, 5, "local-first");
+    let updated = metadata.after_local_event(ActorSeq::first(), LamportCounter::new(5).unwrap());
+    let first_position = storage
+        .append_local(metadata, local_first.clone(), updated)
+        .unwrap();
+    assert_eq!(first_position, LogPosition::new(1).unwrap());
+    metadata = updated;
+
+    let remote_first = stored_event_for(remote_actor, 9, 2, "remote-first");
+    let updated = metadata.after_remote_event(metadata.lamport());
+    assert_eq!(
+        storage
+            .insert_remote(remote_first.clone(), updated)
+            .unwrap(),
+        RemoteInsert::Inserted(LogPosition::new(2).unwrap())
+    );
+    metadata = updated;
+
+    let local_second = stored_event_for(local_actor, 2, 6, "local-second");
+    let updated =
+        metadata.after_local_event(ActorSeq::new(2).unwrap(), LamportCounter::new(6).unwrap());
+    let third_position = storage
+        .append_local(metadata, local_second.clone(), updated)
+        .unwrap();
+    assert_eq!(third_position, LogPosition::new(3).unwrap());
+    metadata = updated;
+
+    let remote_second = stored_event_for(remote_actor, 1, 1, "remote-second");
+    let updated = metadata.after_remote_event(metadata.lamport());
+    assert_eq!(
+        storage
+            .insert_remote(remote_second.clone(), updated)
+            .unwrap(),
+        RemoteInsert::Inserted(LogPosition::new(4).unwrap())
+    );
+    metadata = updated;
+
+    assert_eq!(metadata.log_head(), LogPosition::new(4).unwrap());
+    assert_eq!(storage.metadata().unwrap(), Some(metadata));
+
+    let expected = vec![
+        LoggedEvent::new(LogPosition::new(1).unwrap(), local_first),
+        LoggedEvent::new(LogPosition::new(2).unwrap(), remote_first),
+        LoggedEvent::new(LogPosition::new(3).unwrap(), local_second),
+        LoggedEvent::new(LogPosition::new(4).unwrap(), remote_second),
+    ];
+    assert_eq!(
+        storage.events_after(LogPosition::zero(), 10).unwrap(),
+        expected
+    );
+    assert_eq!(
+        storage.events_after(LogPosition::zero(), 2).unwrap(),
+        expected[..2].to_vec()
+    );
+    assert_eq!(
+        storage
+            .events_after(LogPosition::new(2).unwrap(), 10)
+            .unwrap(),
+        expected[2..].to_vec()
+    );
+    assert_eq!(
+        storage
+            .events_after(LogPosition::new(2).unwrap(), 1)
+            .unwrap(),
+        expected[2..3].to_vec()
+    );
+    assert_eq!(
+        storage
+            .events_after(LogPosition::new(1).unwrap(), 2)
+            .unwrap(),
+        expected[1..3].to_vec()
+    );
+    assert!(
+        storage
+            .events_after(LogPosition::zero(), 0)
+            .unwrap()
+            .is_empty()
+    );
+    assert!(
+        storage
+            .events_after(LogPosition::new(4).unwrap(), 10)
+            .unwrap()
+            .is_empty()
+    );
+}
+
+fn failed_operations_do_not_consume_positions<F>(mut factory: F)
+where
+    F: StorageFactory,
+    <F::Storage as EventStorage>::BackendError: Debug,
+{
+    let (mut storage, _guard) = factory.create();
+    let actor = crate::ActorId::generate();
+    let other_actor = crate::ActorId::generate();
+    let initial = StoreMetadata::new(actor);
+    storage.initialize_metadata(initial).unwrap();
+
+    let first = stored_event_for(actor, 1, 1, "first");
+    let after_first = initial.after_local_event(ActorSeq::first(), LamportCounter::new(1).unwrap());
+    assert!(matches!(
+        storage.append_local(
+            StoreMetadata::new(crate::ActorId::generate()),
+            first.clone(),
+            after_first
+        ),
+        Err(StorageError::MetadataMismatch)
+    ));
+    assert_eq!(storage.metadata().unwrap(), Some(initial));
+
+    let first_position = storage
+        .append_local(initial, first.clone(), after_first)
+        .unwrap();
+    assert_eq!(first_position, LogPosition::first());
+
+    let next_metadata = after_first.after_remote_event(LamportCounter::new(2).unwrap());
+    let duplicate_key = stored_event_for(actor, 1, 2, "duplicate-key");
+    assert!(matches!(
+        storage.append_local(after_first, duplicate_key, next_metadata),
+        Err(StorageError::DuplicateKey)
+    ));
+    assert_eq!(storage.metadata().unwrap(), Some(after_first));
+
+    let same_hash_other_key = StoredEvent::new(
+        stored_event_for(other_actor, 1, 1, "other")
+            .envelope()
+            .clone(),
+        first.body().to_vec(),
+        first.hash(),
+    );
+    assert!(matches!(
+        storage.append_local(after_first, same_hash_other_key, next_metadata),
+        Err(StorageError::DuplicateHash)
+    ));
+    assert_eq!(storage.metadata().unwrap(), Some(after_first));
+
+    assert_eq!(
+        storage.insert_remote(first.clone(), next_metadata).unwrap(),
+        RemoteInsert::AlreadyPresent
+    );
+    assert_eq!(storage.metadata().unwrap(), Some(after_first));
+
+    let conflict = stored_event_for(actor, 1, 9, "conflict");
+    assert_eq!(
+        storage.insert_remote(conflict, next_metadata).unwrap(),
+        RemoteInsert::Conflict
+    );
+    assert_eq!(storage.metadata().unwrap(), Some(after_first));
+
+    let duplicate_hash = StoredEvent::new(
+        stored_event_for(other_actor, 2, 2, "other-two")
+            .envelope()
+            .clone(),
+        first.body().to_vec(),
+        first.hash(),
+    );
+    assert!(matches!(
+        storage.insert_remote(duplicate_hash, next_metadata),
+        Err(StorageError::DuplicateHash)
+    ));
+    assert_eq!(storage.metadata().unwrap(), Some(after_first));
+
+    let next = stored_event_for(other_actor, 3, 3, "next");
+    let after_next = after_first.after_remote_event(LamportCounter::new(3).unwrap());
+    assert_eq!(
+        storage.insert_remote(next.clone(), after_next).unwrap(),
+        RemoteInsert::Inserted(LogPosition::new(2).unwrap())
+    );
+    assert_eq!(
+        storage.events_after(LogPosition::zero(), 10).unwrap(),
+        vec![
+            LoggedEvent::new(LogPosition::new(1).unwrap(), first),
+            LoggedEvent::new(LogPosition::new(2).unwrap(), next),
+        ]
+    );
+}
+
 macro_rules! storage_backend_tests {
     ($module:ident, $factory:expr) => {
         mod $module {
@@ -471,6 +659,16 @@ macro_rules! storage_backend_tests {
             #[test]
             fn large_counter_ranges_order_and_filter_correctly() {
                 super::large_counter_ranges_order_and_filter_correctly($factory);
+            }
+
+            #[test]
+            fn positions_are_shared_ordered_and_paginated() {
+                super::positions_are_shared_ordered_and_paginated($factory);
+            }
+
+            #[test]
+            fn failed_operations_do_not_consume_positions() {
+                super::failed_operations_do_not_consume_positions($factory);
             }
 
             #[test]
@@ -561,6 +759,16 @@ macro_rules! storage_backend_tests {
             #[test]
             fn event_store_lookups_and_streams_agree_after_mixed_operations() {
                 crate::storage::event_store::tests::lookups_and_streams_agree_after_mixed_operations($factory);
+            }
+
+            #[test]
+            fn event_store_positions_are_shared_and_failures_do_not_consume_them() {
+                crate::storage::event_store::tests::positions_are_shared_and_failures_do_not_consume_them($factory);
+            }
+
+            #[test]
+            fn event_store_exhausted_log_position_fails_before_storage_changes() {
+                crate::storage::event_store::tests::exhausted_log_position_fails_before_storage_changes($factory);
             }
         }
     };

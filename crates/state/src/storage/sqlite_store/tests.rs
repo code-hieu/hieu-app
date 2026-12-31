@@ -311,6 +311,19 @@ fn file_database_persists_metadata_events_and_fork_state() {
 
     let mut reopened = SqliteEventStorage::open(&path).unwrap();
     assert_eq!(reopened.metadata().unwrap(), Some(forked));
+    assert_eq!(
+        reopened.metadata().unwrap().unwrap().log_head(),
+        crate::LogPosition::new(2).unwrap()
+    );
+    assert_eq!(
+        reopened
+            .events_after(crate::LogPosition::zero(), 10)
+            .unwrap(),
+        vec![
+            crate::LoggedEvent::new(crate::LogPosition::first(), local.clone()),
+            crate::LoggedEvent::new(crate::LogPosition::new(2).unwrap(), remote.clone()),
+        ]
+    );
     assert_eq!(reopened.event(local.key()).unwrap(), Some(local.clone()));
     assert_eq!(reopened.event(remote.key()).unwrap(), Some(remote.clone()));
     assert_eq!(
