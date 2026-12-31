@@ -47,10 +47,13 @@ impl fmt::Display for BlobId {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct DocumentId(BlobId, u64);
 
+/// Largest representable document generation.
+const MAX_GENERATION: u64 = i64::MAX as u64;
+
 impl DocumentId {
-    /// Creates a document ID, rejecting a zero generation.
+    /// Creates a document ID, rejecting zero and generations above `i64::MAX`.
     pub const fn new(blob_id: BlobId, generation: u64) -> Option<Self> {
-        if generation == 0 {
+        if generation == 0 || generation > MAX_GENERATION {
             None
         } else {
             Some(Self(blob_id, generation))

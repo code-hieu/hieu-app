@@ -25,6 +25,13 @@ fn document_id_combines_content_blob_and_generation() {
         DocumentId::new(BlobId::sha256(b"other document bytes"), 1).unwrap()
     );
     assert_eq!(DocumentId::new(blob_id, 0), None);
+    assert_eq!(DocumentId::new(blob_id, i64::MAX as u64 + 1), None);
+    assert_eq!(
+        DocumentId::new(blob_id, i64::MAX as u64)
+            .unwrap()
+            .generation(),
+        i64::MAX as u64
+    );
 }
 
 #[test]
