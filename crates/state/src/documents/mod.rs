@@ -8,6 +8,10 @@ use thiserror::Error;
 #[cfg(test)]
 mod tests;
 
+mod events;
+
+pub use events::{DocumentCreated, DocumentFormat, DocumentFormatError};
+
 /// SHA-256 hash identifying a document's immutable content blob.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct BlobId([u8; 32]);
