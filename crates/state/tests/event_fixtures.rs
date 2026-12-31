@@ -1,7 +1,8 @@
 use state::{
-    ActorId, ActorSeq, EventDescriptor, EventEnvelope, EventHash, EventInteger, EventPayload,
-    EventType, EventValue, LamportCounter, PayloadError, SchemaVersion, TypedDecodeError,
-    decode_event, encode_event, verify_event_body,
+    ActorId, ActorSeq, BlobId, DocumentCreated, DocumentDeleted, DocumentFormat, DocumentId,
+    EventDescriptor, EventEnvelope, EventHash, EventInteger, EventPayload, EventType, EventValue,
+    LamportCounter, PayloadError, SchemaVersion, TypedDecodeError, decode_event, encode_event,
+    verify_event_body,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -233,6 +234,30 @@ fn test_golden_v2_fixture_matches_current_encoding_and_decodes() {
     );
 }
 
+fn fixture_document_id() -> DocumentId {
+    DocumentId::new(BlobId::from([0xab; 32]), 2).unwrap()
+}
+
+#[test]
+fn document_created_v1_fixture_matches_current_encoding_and_decodes() {
+    let payload = DocumentCreated::new(fixture_document_id(), DocumentFormat::Epub);
+    assert_fixture(
+        &payload,
+        include_bytes!("fixtures/events/document.created.v1.cbor"),
+        include_str!("fixtures/events/document.created.v1.sha256"),
+    );
+}
+
+#[test]
+fn document_deleted_v1_fixture_matches_current_encoding_and_decodes() {
+    let payload = DocumentDeleted::new(fixture_document_id());
+    assert_fixture(
+        &payload,
+        include_bytes!("fixtures/events/document.deleted.v1.cbor"),
+        include_str!("fixtures/events/document.deleted.v1.sha256"),
+    );
+}
+
 #[test]
 fn fixture_changes_fail_hash_verification() {
     let encoded = encode_event(&fixed_envelope(&representative_payload())).unwrap();
@@ -289,6 +314,10 @@ fn fixture_directory_contains_only_registered_pairs() {
     actual.sort();
 
     let expected = [
+        "document.created.v1.cbor",
+        "document.created.v1.sha256",
+        "document.deleted.v1.cbor",
+        "document.deleted.v1.sha256",
         "test.golden.v1.cbor",
         "test.golden.v1.sha256",
         "test.golden.v2.cbor",
