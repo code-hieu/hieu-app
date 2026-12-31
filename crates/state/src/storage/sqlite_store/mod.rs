@@ -141,8 +141,30 @@ fn decode_actor_id(bytes: &[u8], field: &str) -> Result<ActorId, SqliteStorageEr
     )?)))
 }
 
+fn encode_i64(value: u64) -> i64 {
+    i64::try_from(value).expect("persisted counter is capped at i64::MAX")
+}
+
+fn decode_u64(value: i64, field: &str) -> Result<u64, SqliteStorageError> {
+    u64::try_from(value)
+        .map_err(|_| SqliteStorageError::CorruptData(format!("{field} must be nonnegative")))
+}
+
+fn decode_counter<T>(
+    value: i64,
+    field: &str,
+    constructor: impl FnOnce(u64) -> Option<T>,
+) -> Result<T, SqliteStorageError> {
+    constructor(decode_u64(value, field)?)
+        .ok_or_else(|| SqliteStorageError::CorruptData(format!("{field} is out of range")))
+}
+
+fn encode_limit(limit: usize) -> i64 {
+    i64::try_from(limit).unwrap_or(i64::MAX)
+}
+
 fn encode_actor_seq(seq: ActorSeq) -> i64 {
-    i64::try_from(seq.get()).expect("actor sequence is capped at i64::MAX")
+    encode_i64(seq.get())
 }
 
 fn decode_actor_seq(value: i64, field: &str) -> Result<ActorSeq, SqliteStorageError> {
@@ -151,30 +173,23 @@ fn decode_actor_seq(value: i64, field: &str) -> Result<ActorSeq, SqliteStorageEr
             "{field} must be positive"
         )));
     }
-    ActorSeq::new(value as u64)
-        .ok_or_else(|| SqliteStorageError::CorruptData(format!("{field} is out of range")))
+    decode_counter(value, field, ActorSeq::new)
 }
 
 fn encode_lamport(lamport: LamportCounter) -> i64 {
-    i64::try_from(lamport.get()).expect("Lamport counter is capped at i64::MAX")
+    encode_i64(lamport.get())
 }
 
 fn decode_lamport(value: i64, field: &str) -> Result<LamportCounter, SqliteStorageError> {
-    let value = u64::try_from(value)
-        .map_err(|_| SqliteStorageError::CorruptData(format!("{field} must be nonnegative")))?;
-    LamportCounter::new(value)
-        .ok_or_else(|| SqliteStorageError::CorruptData(format!("{field} is out of range")))
+    decode_counter(value, field, LamportCounter::new)
 }
 
 fn encode_log_position(position: LogPosition) -> i64 {
-    i64::try_from(position.get()).expect("log position is capped at i64::MAX")
+    encode_i64(position.get())
 }
 
 fn decode_log_position(value: i64, field: &str) -> Result<LogPosition, SqliteStorageError> {
-    let value = u64::try_from(value)
-        .map_err(|_| SqliteStorageError::CorruptData(format!("{field} must be nonnegative")))?;
-    LogPosition::new(value)
-        .ok_or_else(|| SqliteStorageError::CorruptData(format!("{field} is out of range")))
+    decode_counter(value, field, LogPosition::new)
 }
 
 fn encode_event_hash(hash: EventHash) -> [u8; 32] {
@@ -454,7 +469,7 @@ impl EventStorage for SqliteEventStorage {
         limit: usize,
     ) -> Result<Vec<LoggedEvent>, StorageError<Self::BackendError>> {
         let after = encode_log_position(after);
-        let limit = i64::try_from(limit).unwrap_or(i64::MAX);
+        let limit = encode_limit(limit);
         let rows = events::table
             .select((
                 events::log_position,
@@ -537,7 +552,7 @@ impl EventStorage for SqliteEventStorage {
         limit: usize,
     ) -> Result<Vec<StoredEvent>, StorageError<Self::BackendError>> {
         let actor_id = encode_actor_id(actor).to_vec();
-        let limit = i64::try_from(limit).unwrap_or(i64::MAX);
+        let limit = encode_limit(limit);
         let rows = match after {
             Some(after) => events::table
                 .select((
