@@ -10,6 +10,7 @@ use std::path::Path;
 use diesel::OptionalExtension;
 use diesel::prelude::*;
 use diesel::sqlite::SqliteConnection;
+use diesel::{Insertable, Queryable, Selectable};
 use diesel_migrations::{EmbeddedMigrations, MigrationHarness, embed_migrations};
 use thiserror::Error;
 
@@ -78,23 +79,24 @@ impl SqliteMetadataRow {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Queryable, Selectable, Insertable)]
+#[diesel(table_name = events)]
 struct SqliteEventRow {
-    log_position: i64,
     actor_id: Vec<u8>,
     seq: i64,
     hash: Vec<u8>,
     body: Vec<u8>,
+    log_position: i64,
 }
 
 impl SqliteEventRow {
     fn from_event(position: LogPosition, event: &StoredEvent) -> Self {
         Self {
-            log_position: encode_log_position(position),
             actor_id: encode_actor_id(event.key().actor()).to_vec(),
             seq: encode_actor_seq(event.key().seq()),
             hash: encode_event_hash(event.hash()).to_vec(),
             body: event.body().to_vec(),
+            log_position: encode_log_position(position),
         }
     }
 
@@ -283,24 +285,6 @@ fn existing_hash_key(
         .optional()
 }
 
-fn stored_event_from_columns(
-    log_position: i64,
-    actor_id: Vec<u8>,
-    seq: i64,
-    hash: Vec<u8>,
-    body: Vec<u8>,
-) -> Result<StoredEvent, SqliteStorageError> {
-    Ok(SqliteEventRow {
-        log_position,
-        actor_id,
-        seq,
-        hash,
-        body,
-    }
-    .into_logged_event()?
-    .into_event())
-}
-
 /// SQLite-backed event storage.
 pub struct SqliteEventStorage {
     connection: SqliteConnection,
@@ -406,13 +390,7 @@ impl EventStorage for SqliteEventStorage {
                 let position = updated.log_head();
                 let row = SqliteEventRow::from_event(position, &event);
                 diesel::insert_into(events::table)
-                    .values((
-                        events::actor_id.eq(row.actor_id),
-                        events::seq.eq(row.seq),
-                        events::hash.eq(row.hash),
-                        events::body.eq(row.body),
-                        events::log_position.eq(row.log_position),
-                    ))
+                    .values(&row)
                     .execute(connection)?;
                 write_metadata(connection, &updated)?;
                 Ok(position)
@@ -449,13 +427,7 @@ impl EventStorage for SqliteEventStorage {
                 let position = updated.log_head();
                 let row = SqliteEventRow::from_event(position, &event);
                 diesel::insert_into(events::table)
-                    .values((
-                        events::actor_id.eq(row.actor_id),
-                        events::seq.eq(row.seq),
-                        events::hash.eq(row.hash),
-                        events::body.eq(row.body),
-                        events::log_position.eq(row.log_position),
-                    ))
+                    .values(&row)
                     .execute(connection)?;
                 write_metadata(connection, &updated)?;
                 Ok(RemoteInsert::Inserted(position))
@@ -471,28 +443,13 @@ impl EventStorage for SqliteEventStorage {
         let after = encode_log_position(after);
         let limit = encode_limit(limit);
         let rows = events::table
-            .select((
-                events::log_position,
-                events::actor_id,
-                events::seq,
-                events::hash,
-                events::body,
-            ))
+            .select(SqliteEventRow::as_select())
             .filter(events::log_position.gt(after))
             .order(events::log_position.asc())
             .limit(limit)
-            .load::<(i64, Vec<u8>, i64, Vec<u8>, Vec<u8>)>(&mut self.connection)?;
+            .load::<SqliteEventRow>(&mut self.connection)?;
         rows.into_iter()
-            .map(|(log_position, actor_id, seq, hash, body)| {
-                SqliteEventRow {
-                    log_position,
-                    actor_id,
-                    seq,
-                    hash,
-                    body,
-                }
-                .into_logged_event()
-            })
+            .map(SqliteEventRow::into_logged_event)
             .collect::<Result<Vec<_>, _>>()
             .map_err(StorageError::Backend)
     }
@@ -504,22 +461,14 @@ impl EventStorage for SqliteEventStorage {
         let actor_id = encode_actor_id(key.actor()).to_vec();
         let seq = encode_actor_seq(key.seq());
         let row = events::table
-            .select((
-                events::log_position,
-                events::actor_id,
-                events::seq,
-                events::hash,
-                events::body,
-            ))
+            .select(SqliteEventRow::as_select())
             .filter(events::actor_id.eq(actor_id))
             .filter(events::seq.eq(seq))
-            .first::<(i64, Vec<u8>, i64, Vec<u8>, Vec<u8>)>(&mut self.connection)
+            .first::<SqliteEventRow>(&mut self.connection)
             .optional()?;
-        row.map(|(log_position, actor_id, seq, hash, body)| {
-            stored_event_from_columns(log_position, actor_id, seq, hash, body)
-        })
-        .transpose()
-        .map_err(StorageError::Backend)
+        row.map(|row| row.into_logged_event().map(LoggedEvent::into_event))
+            .transpose()
+            .map_err(StorageError::Backend)
     }
 
     fn event_by_hash(
@@ -528,21 +477,13 @@ impl EventStorage for SqliteEventStorage {
     ) -> Result<Option<StoredEvent>, StorageError<Self::BackendError>> {
         let hash = encode_event_hash(hash).to_vec();
         let row = events::table
-            .select((
-                events::log_position,
-                events::actor_id,
-                events::seq,
-                events::hash,
-                events::body,
-            ))
+            .select(SqliteEventRow::as_select())
             .filter(events::hash.eq(hash))
-            .first::<(i64, Vec<u8>, i64, Vec<u8>, Vec<u8>)>(&mut self.connection)
+            .first::<SqliteEventRow>(&mut self.connection)
             .optional()?;
-        row.map(|(log_position, actor_id, seq, hash, body)| {
-            stored_event_from_columns(log_position, actor_id, seq, hash, body)
-        })
-        .transpose()
-        .map_err(StorageError::Backend)
+        row.map(|row| row.into_logged_event().map(LoggedEvent::into_event))
+            .transpose()
+            .map_err(StorageError::Backend)
     }
 
     fn actor_events(
@@ -555,35 +496,21 @@ impl EventStorage for SqliteEventStorage {
         let limit = encode_limit(limit);
         let rows = match after {
             Some(after) => events::table
-                .select((
-                    events::log_position,
-                    events::actor_id,
-                    events::seq,
-                    events::hash,
-                    events::body,
-                ))
+                .select(SqliteEventRow::as_select())
                 .filter(events::actor_id.eq(actor_id))
                 .filter(events::seq.gt(encode_actor_seq(after)))
                 .order(events::seq.asc())
                 .limit(limit)
-                .load::<(i64, Vec<u8>, i64, Vec<u8>, Vec<u8>)>(&mut self.connection)?,
+                .load::<SqliteEventRow>(&mut self.connection)?,
             None => events::table
-                .select((
-                    events::log_position,
-                    events::actor_id,
-                    events::seq,
-                    events::hash,
-                    events::body,
-                ))
+                .select(SqliteEventRow::as_select())
                 .filter(events::actor_id.eq(actor_id))
                 .order(events::seq.asc())
                 .limit(limit)
-                .load::<(i64, Vec<u8>, i64, Vec<u8>, Vec<u8>)>(&mut self.connection)?,
+                .load::<SqliteEventRow>(&mut self.connection)?,
         };
         rows.into_iter()
-            .map(|(log_position, actor_id, seq, hash, body)| {
-                stored_event_from_columns(log_position, actor_id, seq, hash, body)
-            })
+            .map(|row| row.into_logged_event().map(LoggedEvent::into_event))
             .collect::<Result<Vec<_>, _>>()
             .map_err(StorageError::Backend)
     }
