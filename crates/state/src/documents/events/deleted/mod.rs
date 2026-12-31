@@ -2,8 +2,8 @@
 mod tests;
 
 use crate::{
-    BlobId, DocumentId, EventDescriptor, EventInteger, EventPayload, EventType, EventValue,
-    PayloadError, SchemaVersion,
+    BlobId, DocumentId, EventDescriptor, EventPayload, EventType, EventValue, PayloadError,
+    SchemaVersion,
 };
 
 /// Payload for `document.deleted` schema version 1.
@@ -45,18 +45,12 @@ impl EventPayload for DocumentDeleted {
     }
 
     fn to_value(&self) -> EventValue {
-        EventValue::Array(vec![
-            EventValue::Bytes(self.document_id.blob_id().as_bytes().to_vec()),
-            EventValue::Integer(EventInteger::from_u64(self.document_id.generation())),
-        ])
+        self.document_id.to_value()
     }
 
     fn from_value(value: EventValue) -> Result<Self, PayloadError> {
-        let [blob_id, generation] = value.into_array::<2>("document.deleted")?;
-        let blob_id = BlobId::from(blob_id.into_byte_array::<32>("blob ID")?);
-        let generation = generation.into_u64("generation")?;
-        let document_id = DocumentId::new(blob_id, generation)
-            .ok_or_else(|| PayloadError::new("generation is outside the supported range"))?;
-        Ok(Self { document_id })
+        Ok(Self {
+            document_id: DocumentId::from_value(value)?,
+        })
     }
 }

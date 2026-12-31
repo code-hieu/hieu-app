@@ -5,6 +5,8 @@ use std::{fmt, str::FromStr};
 use sha2::{Digest, Sha256};
 use thiserror::Error;
 
+use crate::{EventInteger, EventValue, PayloadError};
+
 #[cfg(test)]
 mod tests;
 
@@ -73,6 +75,23 @@ impl DocumentId {
     /// Returns this document's generation within its content blob.
     pub const fn generation(self) -> u64 {
         self.1
+    }
+
+    /// Encodes this document ID as its canonical event value.
+    pub fn to_value(self) -> EventValue {
+        EventValue::Array(vec![
+            EventValue::Bytes(self.blob_id().as_bytes().to_vec()),
+            EventValue::Integer(EventInteger::from_u64(self.generation())),
+        ])
+    }
+
+    /// Decodes a document ID from its canonical event value.
+    pub fn from_value(value: EventValue) -> Result<Self, PayloadError> {
+        let [blob_id, generation] = value.into_array::<2>("document ID")?;
+        let blob_id = BlobId::from(blob_id.into_byte_array::<32>("blob ID")?);
+        let generation = generation.into_u64("generation")?;
+        Self::new(blob_id, generation)
+            .ok_or_else(|| PayloadError::new("document generation is outside the supported range"))
     }
 }
 

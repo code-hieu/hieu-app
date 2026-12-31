@@ -7,19 +7,22 @@ fn blob_id(byte: u8) -> BlobId {
     BlobId::from([byte; 32])
 }
 
+fn document_id(blob_byte: u8, generation: u64) -> DocumentId {
+    DocumentId::new(blob_id(blob_byte), generation).unwrap()
+}
+
 fn valid_payload() -> DocumentCreated {
-    DocumentCreated::new(blob_id(0xab), 3, DocumentFormat::Epub).unwrap()
+    DocumentCreated::new(document_id(0xab, 3), DocumentFormat::Epub)
 }
 
-fn encoded(blob_id: [u8; 32], generation: EventInteger, format: &str) -> EventValue {
-    encoded_bytes(blob_id.to_vec(), generation, format)
+fn encoded(document_id: EventValue, format: EventValue) -> EventValue {
+    EventValue::Array(vec![document_id, format])
 }
 
-fn encoded_bytes(blob_id: Vec<u8>, generation: EventInteger, format: &str) -> EventValue {
+fn encoded_bytes(blob_id: Vec<u8>, generation: EventInteger) -> EventValue {
     EventValue::Array(vec![
         EventValue::Bytes(blob_id),
         EventValue::Integer(generation),
-        EventValue::Text(format.to_owned()),
     ])
 }
 
@@ -35,41 +38,35 @@ fn document_created_reports_its_descriptor() {
 }
 
 #[test]
-fn document_created_exposes_fields_and_derives_document_id() {
+fn document_created_exposes_fields_from_its_document_id() {
     let payload = valid_payload();
 
+    assert_eq!(payload.document_id(), document_id(0xab, 3));
     assert_eq!(payload.blob_id(), blob_id(0xab));
     assert_eq!(payload.generation(), 3);
     assert_eq!(payload.format(), DocumentFormat::Epub);
-    assert_eq!(
-        payload.document_id(),
-        DocumentId::new(blob_id(0xab), 3).unwrap()
-    );
 }
 
 #[test]
 fn document_created_accepts_boundary_generations() {
-    assert!(DocumentCreated::new(blob_id(1), 1, DocumentFormat::Txt).is_some());
-    let max = DocumentCreated::new(blob_id(1), i64::MAX as u64, DocumentFormat::Txt).unwrap();
-    assert_eq!(max.generation(), i64::MAX as u64);
-    assert_eq!(
-        max.document_id(),
-        DocumentId::new(blob_id(1), i64::MAX as u64).unwrap()
-    );
-    assert_eq!(
-        DocumentCreated::new(blob_id(1), 0, DocumentFormat::Txt),
-        None
-    );
-    assert_eq!(
-        DocumentCreated::new(blob_id(1), i64::MAX as u64 + 1, DocumentFormat::Txt),
-        None
-    );
+    for generation in [1, i64::MAX as u64] {
+        let payload = DocumentCreated::new(document_id(1, generation), DocumentFormat::Txt);
+        assert_eq!(payload.document_id(), document_id(1, generation));
+        assert_eq!(payload.generation(), generation);
+    }
 }
 
 #[test]
 fn document_created_round_trips_its_payload_value() {
     for format in [DocumentFormat::Epub, DocumentFormat::Txt] {
-        let payload = DocumentCreated::new(blob_id(7), 2, format).unwrap();
+        let payload = DocumentCreated::new(document_id(7, 2), format);
+        assert_eq!(
+            payload.to_value(),
+            EventValue::Array(vec![
+                payload.document_id().to_value(),
+                EventValue::Text(format.as_str().to_owned()),
+            ])
+        );
         assert_eq!(
             DocumentCreated::from_value(payload.to_value()).unwrap(),
             payload
@@ -79,84 +76,51 @@ fn document_created_round_trips_its_payload_value() {
 
 #[test]
 fn document_created_rejects_wrong_shapes_and_field_types() {
+    let id = document_id(1, 1).to_value();
     for value in [
         EventValue::Null,
         EventValue::Array(vec![]),
+        EventValue::Array(vec![id.clone()]),
         EventValue::Array(vec![
-            EventValue::Bytes(vec![0; 32]),
-            EventValue::Integer(EventInteger::from_u64(1)),
+            id.clone(),
+            EventValue::Text("epub".to_owned()),
+            EventValue::Text("extra".to_owned()),
         ]),
         EventValue::Map(crate::EventMap::new([]).unwrap()),
-    ] {
-        assert!(DocumentCreated::from_value(value).is_err());
-    }
-
-    for value in [
-        encoded([0; 32], EventInteger::from_u64(1), "epub")
-            .with_array_field(0, EventValue::Text("blob".to_owned())),
-        encoded([0; 32], EventInteger::from_u64(1), "epub")
-            .with_array_field(1, EventValue::Text("1".to_owned())),
-        encoded([0; 32], EventInteger::from_u64(1), "epub")
-            .with_array_field(2, EventValue::Bool(true)),
+        encoded(
+            EventValue::Text("id".to_owned()),
+            EventValue::Text("epub".to_owned()),
+        ),
+        encoded(id.clone(), EventValue::Bool(true)),
     ] {
         assert!(DocumentCreated::from_value(value).is_err());
     }
 }
 
 #[test]
-fn document_created_rejects_invalid_blob_generation_and_format_values() {
-    assert!(
-        DocumentCreated::from_value(encoded_bytes(
-            vec![0; 31],
-            EventInteger::from_u64(1),
-            "epub"
-        ))
-        .is_err()
-    );
-    assert!(
-        DocumentCreated::from_value(encoded_bytes(
-            vec![0; 33],
-            EventInteger::from_u64(1),
-            "epub"
-        ))
-        .is_err()
-    );
-    assert!(
-        DocumentCreated::from_value(encoded([0; 32], EventInteger::from_u64(0), "epub")).is_err()
-    );
-    assert!(
-        DocumentCreated::from_value(encoded(
-            [0; 32],
-            EventInteger::from_u64(i64::MAX as u64 + 1),
-            "epub"
-        ))
-        .is_err()
-    );
-    assert!(
-        DocumentCreated::from_value(encoded([0; 32], EventInteger::from_i64(-1), "epub")).is_err()
-    );
+fn document_created_rejects_invalid_document_id_and_format_values() {
+    for bad_id in [
+        encoded_bytes(vec![0; 31], EventInteger::from_u64(1)),
+        encoded_bytes(vec![0; 33], EventInteger::from_u64(1)),
+        encoded_bytes(vec![0; 32], EventInteger::from_u64(0)),
+        encoded_bytes(vec![0; 32], EventInteger::from_u64(i64::MAX as u64 + 1)),
+        encoded_bytes(vec![0; 32], EventInteger::from_i64(-1)),
+    ] {
+        assert!(
+            DocumentCreated::from_value(encoded(bad_id, EventValue::Text("epub".to_owned())))
+                .is_err()
+        );
+    }
+
+    let id = document_id(0, 1).to_value();
     for format in ["", "PDF", "txt ", "EPUB"] {
         assert!(
-            DocumentCreated::from_value(encoded([0; 32], EventInteger::from_u64(1), format))
+            DocumentCreated::from_value(encoded(id.clone(), EventValue::Text(format.to_owned())))
                 .is_err()
         );
     }
     assert_eq!(
-        DocumentCreated::from_value(encoded([0; 32], EventInteger::from_u64(1), "txt")).unwrap(),
-        DocumentCreated::new(blob_id(0), 1, DocumentFormat::Txt).unwrap()
+        DocumentCreated::from_value(encoded(id, EventValue::Text("txt".to_owned()))).unwrap(),
+        DocumentCreated::new(document_id(0, 1), DocumentFormat::Txt)
     );
-}
-
-trait EventValueTestExt {
-    fn with_array_field(self, index: usize, value: EventValue) -> EventValue;
-}
-
-impl EventValueTestExt for EventValue {
-    fn with_array_field(self, index: usize, value: EventValue) -> EventValue {
-        let EventValue::Array(mut fields) = self else {
-            panic!("expected array");
-        };
-        fields[index] = value;
-        EventValue::Array(fields)
-    }
 }

@@ -1,4 +1,5 @@
 use super::{BlobId, DocumentId, DocumentIdError};
+use crate::{EventInteger, EventValue};
 
 #[test]
 fn blob_id_matches_sha256_test_vector() {
@@ -115,5 +116,66 @@ fn document_id_rejects_malformed_strings() {
             Err(DocumentIdError::GenerationOutOfRange),
             "generation: {generation}"
         );
+    }
+}
+
+#[test]
+fn document_id_round_trips_its_canonical_event_value() {
+    let id = DocumentId::new(BlobId::sha256(b"content"), 4).unwrap();
+    let value = id.to_value();
+
+    assert_eq!(
+        value,
+        EventValue::Array(vec![
+            EventValue::Bytes(BlobId::sha256(b"content").as_bytes().to_vec()),
+            EventValue::Integer(EventInteger::from_u64(4)),
+        ])
+    );
+    assert_eq!(DocumentId::from_value(value).unwrap(), id);
+
+    for generation in [1, i64::MAX as u64] {
+        let id = DocumentId::new(BlobId::sha256(b"content"), generation).unwrap();
+        assert_eq!(DocumentId::from_value(id.to_value()).unwrap(), id);
+    }
+}
+
+#[test]
+fn document_id_rejects_malformed_event_values() {
+    let blob = BlobId::sha256(b"content");
+    for value in [
+        EventValue::Null,
+        EventValue::Array(vec![]),
+        EventValue::Array(vec![EventValue::Bytes(blob.as_bytes().to_vec())]),
+        EventValue::Array(vec![
+            EventValue::Bytes(blob.as_bytes().to_vec()),
+            EventValue::Integer(EventInteger::from_u64(1)),
+            EventValue::Null,
+        ]),
+        EventValue::Array(vec![
+            EventValue::Text("blob".to_owned()),
+            EventValue::Integer(EventInteger::from_u64(1)),
+        ]),
+        EventValue::Array(vec![
+            EventValue::Bytes(vec![0; 31]),
+            EventValue::Integer(EventInteger::from_u64(1)),
+        ]),
+        EventValue::Array(vec![
+            EventValue::Bytes(blob.as_bytes().to_vec()),
+            EventValue::Text("1".to_owned()),
+        ]),
+        EventValue::Array(vec![
+            EventValue::Bytes(blob.as_bytes().to_vec()),
+            EventValue::Integer(EventInteger::from_u64(0)),
+        ]),
+        EventValue::Array(vec![
+            EventValue::Bytes(blob.as_bytes().to_vec()),
+            EventValue::Integer(EventInteger::from_u64(i64::MAX as u64 + 1)),
+        ]),
+        EventValue::Array(vec![
+            EventValue::Bytes(blob.as_bytes().to_vec()),
+            EventValue::Integer(EventInteger::from_i64(-1)),
+        ]),
+    ] {
+        assert!(DocumentId::from_value(value).is_err());
     }
 }
