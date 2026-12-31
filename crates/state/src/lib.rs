@@ -19,6 +19,6 @@ pub use events::{
 };
 pub use merge::{EventVersion, Lww, OptionalLww};
 pub use storage::{
-    EventStorage, EventStore, EventStoreError, MemoryEventStorage, RemoteInsert,
-    SqliteEventStorage, SqliteStorageError, StorageError, StoreMetadata, StoredEvent,
+    EventStorage, EventStore, EventStoreError, LogPosition, LoggedEvent, MemoryEventStorage,
+    RemoteInsert, SqliteEventStorage, SqliteStorageError, StorageError, StoreMetadata, StoredEvent,
 };
