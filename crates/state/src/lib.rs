@@ -3,6 +3,7 @@
 mod actors;
 mod documents;
 mod events;
+mod merge;
 mod storage;
 mod translations;
 
@@ -16,6 +17,7 @@ pub use events::{
     TypedDecodeError, decode_event, decode_event_value, decode_payload, encode_event,
     encode_event_body, encode_event_value, hash_event_body, verify_event_body,
 };
+pub use merge::EventVersion;
 pub use storage::{
     EventStorage, EventStore, EventStoreError, MemoryEventStorage, RemoteInsert,
     SqliteEventStorage, SqliteStorageError, StorageError, StoreMetadata, StoredEvent,
