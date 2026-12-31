@@ -10,7 +10,7 @@ mod tests;
 
 mod events;
 
-pub use events::{DocumentCreated, DocumentFormat, DocumentFormatError};
+pub use events::{DocumentCreated, DocumentDeleted, DocumentFormat, DocumentFormatError};
 
 /// SHA-256 hash identifying a document's immutable content blob.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]

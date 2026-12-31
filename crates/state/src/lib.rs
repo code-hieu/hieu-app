@@ -9,7 +9,8 @@ mod translations;
 
 pub use actors::ActorId;
 pub use documents::{
-    BlobId, DocumentCreated, DocumentFormat, DocumentFormatError, DocumentId, DocumentIdError,
+    BlobId, DocumentCreated, DocumentDeleted, DocumentFormat, DocumentFormatError, DocumentId,
+    DocumentIdError,
 };
 pub use events::{
     ActorSeq, DecodedEvent, EncodedEvent, EventCodecError, EventDecodeError, EventDescriptor,
