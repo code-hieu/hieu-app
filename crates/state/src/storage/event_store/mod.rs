@@ -2,8 +2,8 @@ use thiserror::Error;
 
 use crate::{
     ActorId, ActorSeq, EventCodecError, EventDecodeError, EventEnvelope, EventEnvelopeError,
-    EventHash, EventHashError, EventKey, EventPayload, decode_event, encode_event,
-    verify_event_body,
+    EventHash, EventHashError, EventKey, EventPayload, LogPosition, LoggedEvent, decode_event,
+    encode_event, verify_event_body,
 };
 
 use super::{EventStorage, RemoteInsert, StorageError, StoreMetadata, StoredEvent};
@@ -71,10 +71,15 @@ impl<S: EventStorage> EventStore<S> {
         };
         let mut clock = current.lamport();
         let lamport = clock.tick().ok_or(EventStoreError::LamportExhausted)?;
+        let log_head = current
+            .log_head()
+            .next()
+            .ok_or(EventStoreError::LogPositionExhausted)?;
         let envelope = EventEnvelope::from_payload(payload, current.local_actor(), seq, lamport)?;
         let encoded = encode_event(&envelope)?;
         let event = StoredEvent::new(envelope, encoded.body().to_vec(), encoded.hash());
         let updated = current.after_local_event(seq, lamport);
+        debug_assert_eq!(updated.log_head(), log_head);
         self.storage.append_local(current, event.clone(), updated)?;
         Ok(event)
     }
@@ -105,11 +110,13 @@ impl<S: EventStorage> EventStore<S> {
         }
 
         let current = self.metadata()?;
-        let updated = if decoded.envelope().lamport() > current.lamport() {
-            current.with_lamport(decoded.envelope().lamport())
-        } else {
-            current
-        };
+        let lamport = current.lamport().max(decoded.envelope().lamport());
+        let log_head = current
+            .log_head()
+            .next()
+            .ok_or(EventStoreError::LogPositionExhausted)?;
+        let updated = current.after_remote_event(lamport);
+        debug_assert_eq!(updated.log_head(), log_head);
         let event = StoredEvent::new(decoded.into_envelope(), body.to_vec(), expected_hash);
         Ok(self.storage.insert_remote(event, updated)?)
     }
@@ -140,6 +147,15 @@ impl<S: EventStorage> EventStore<S> {
         Ok(self.storage.actor_events(actor, after, limit)?)
     }
 
+    /// Returns stored events in ascending local insertion order after `after`.
+    pub fn events_after(
+        &mut self,
+        after: LogPosition,
+        limit: usize,
+    ) -> Result<Vec<LoggedEvent>, EventStoreError<S::BackendError>> {
+        Ok(self.storage.events_after(after, limit)?)
+    }
+
     /// Borrows the underlying storage backend.
     pub fn storage(&self) -> &S {
         &self.storage
@@ -164,6 +180,8 @@ pub enum EventStoreError<E> {
     SequenceExhausted,
     #[error("Lamport clock is exhausted")]
     LamportExhausted,
+    #[error("local log position is exhausted")]
+    LogPositionExhausted,
     #[error("fork must select a different actor ID")]
     ActorUnchanged,
     #[error("fork actor ID already has stored events")]

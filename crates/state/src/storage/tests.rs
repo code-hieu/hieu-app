@@ -3,8 +3,8 @@ use std::fmt::Debug;
 
 use crate::{
     ActorSeq, EventEnvelope, EventHash, EventStorage, EventType, EventValue, LamportCounter,
-    MemoryEventStorage, RemoteInsert, SchemaVersion, SqliteEventStorage, StorageError,
-    StoreMetadata, StoredEvent, encode_event,
+    LogPosition, LoggedEvent, MemoryEventStorage, RemoteInsert, SchemaVersion, SqliteEventStorage,
+    StorageError, StoreMetadata, StoredEvent, encode_event,
 };
 
 fn sample_event_envelope() -> EventEnvelope {
@@ -29,6 +29,7 @@ fn store_metadata_tracks_local_sequence_lamport_and_forking() {
     assert_eq!(initial.local_actor(), actor);
     assert_eq!(initial.last_local_seq(), None);
     assert_eq!(initial.lamport(), LamportCounter::zero());
+    assert_eq!(initial.log_head(), LogPosition::zero());
 
     let seq = ActorSeq::new(5).unwrap();
     let lamport = LamportCounter::new(9).unwrap();
@@ -38,12 +39,14 @@ fn store_metadata_tracks_local_sequence_lamport_and_forking() {
     assert_eq!(updated.local_actor(), actor);
     assert_eq!(updated.last_local_seq(), Some(seq));
     assert_eq!(updated.lamport().get(), 11);
+    assert_eq!(updated.log_head(), LogPosition::first());
 
     let forked_actor = crate::ActorId::generate();
     let forked = updated.forked(forked_actor);
     assert_eq!(forked.local_actor(), forked_actor);
     assert_eq!(forked.last_local_seq(), None);
     assert_eq!(forked.lamport().get(), 11);
+    assert_eq!(forked.log_head(), LogPosition::first());
 }
 
 #[test]
@@ -117,7 +120,6 @@ where
     let event = stored_event_for(actor, 1, 1, "first");
     let seq = ActorSeq::new(1).unwrap();
     let updated = metadata.after_local_event(seq, LamportCounter::new(1).unwrap());
-
     assert!(matches!(
         storage.append_local(metadata, event.clone(), updated),
         Err(StorageError::MetadataMissing)
@@ -136,9 +138,10 @@ where
     assert_eq!(storage.metadata().unwrap(), Some(metadata));
     assert_eq!(storage.event(event.key()).unwrap(), None);
 
-    storage
+    let position = storage
         .append_local(metadata, event.clone(), updated)
         .unwrap();
+    assert_eq!(position, LogPosition::first());
     assert_eq!(storage.event(event.key()).unwrap(), Some(event.clone()));
     assert_eq!(
         storage.event_by_hash(event.hash()).unwrap(),
@@ -181,11 +184,11 @@ where
 
     let remote_actor = crate::ActorId::generate();
     let remote = stored_event_for(remote_actor, 2, 5, "remote");
-    let updated = metadata.with_lamport(LamportCounter::new(5).unwrap());
-    assert!(matches!(
+    let updated = metadata.after_remote_event(LamportCounter::new(5).unwrap());
+    assert_eq!(
         storage.insert_remote(remote.clone(), updated).unwrap(),
-        RemoteInsert::Inserted
-    ));
+        RemoteInsert::Inserted(LogPosition::first())
+    );
     assert_eq!(storage.metadata().unwrap(), Some(updated));
 
     let duplicate_update = metadata.with_lamport(LamportCounter::new(99).unwrap());
@@ -240,13 +243,16 @@ where
         .append_local(after_first, local_second, after_second)
         .unwrap();
 
+    let mut metadata = after_second;
     let remote_actor = crate::ActorId::generate();
     for seq in [3, 1, 2] {
         let event = stored_event_for(remote_actor, seq, 1, &format!("event-{seq}"));
-        assert!(matches!(
-            storage.insert_remote(event, after_second).unwrap(),
-            RemoteInsert::Inserted
-        ));
+        let updated = metadata.after_remote_event(metadata.lamport());
+        assert_eq!(
+            storage.insert_remote(event, updated).unwrap(),
+            RemoteInsert::Inserted(updated.log_head())
+        );
+        metadata = updated;
     }
 
     let local_seqs: Vec<_> = storage
@@ -297,7 +303,7 @@ where
         .append_local(metadata, local.clone(), updated)
         .unwrap();
     let remote = stored_event_for(remote_actor, 1, 2, "remote");
-    let updated = updated.with_lamport(LamportCounter::new(2).unwrap());
+    let updated = updated.after_remote_event(LamportCounter::new(2).unwrap());
     storage.insert_remote(remote.clone(), updated).unwrap();
 
     assert_eq!(storage.event(local.key()).unwrap(), Some(local.clone()));
@@ -336,12 +342,16 @@ where
     let max_seq = ActorSeq::new(max).unwrap();
     let max_lamport = LamportCounter::new(max).unwrap();
     let metadata = StoreMetadata::new(local_actor).after_local_event(max_seq, max_lamport);
+    let after_local = metadata.after_remote_event(max_lamport);
     storage.initialize_metadata(metadata).unwrap();
 
     let local = stored_event_for(local_actor, max, max, "local-max");
-    storage
-        .append_local(metadata, local.clone(), metadata)
-        .unwrap();
+    assert_eq!(
+        storage
+            .append_local(metadata, local.clone(), after_local)
+            .unwrap(),
+        after_local.log_head()
+    );
     assert_eq!(storage.event(local.key()).unwrap(), Some(local.clone()));
     assert_eq!(
         storage.event_by_hash(local.hash()).unwrap(),
@@ -359,12 +369,13 @@ where
     );
 
     let remote = stored_event_for(remote_actor, max, max, "remote-max");
+    let after_remote = after_local.after_remote_event(max_lamport);
     assert_eq!(
-        storage.insert_remote(remote.clone(), metadata).unwrap(),
-        RemoteInsert::Inserted
+        storage.insert_remote(remote.clone(), after_remote).unwrap(),
+        RemoteInsert::Inserted(after_remote.log_head())
     );
     assert_eq!(storage.event(remote.key()).unwrap(), Some(remote));
-    assert_eq!(storage.metadata().unwrap(), Some(metadata));
+    assert_eq!(storage.metadata().unwrap(), Some(after_remote));
 }
 
 fn large_counter_ranges_order_and_filter_correctly<F>(mut factory: F)
@@ -374,16 +385,18 @@ where
 {
     let (mut storage, _guard) = factory.create();
     let actor = crate::ActorId::generate();
-    let metadata = StoreMetadata::new(actor);
+    let mut metadata = StoreMetadata::new(actor);
     storage.initialize_metadata(metadata).unwrap();
     let base = i32::MAX as u64 + 100;
 
     for seq in [base + 2, base, base + 1] {
         let event = stored_event_for(actor, seq, 1, &format!("event-{seq}"));
+        let updated = metadata.after_remote_event(metadata.lamport());
         assert_eq!(
-            storage.insert_remote(event, metadata).unwrap(),
-            RemoteInsert::Inserted
+            storage.insert_remote(event, updated).unwrap(),
+            RemoteInsert::Inserted(updated.log_head())
         );
+        metadata = updated;
     }
 
     let seqs: Vec<_> = storage
@@ -699,6 +712,7 @@ fn event_for(actor: u8, seq: u8, lamport: u8, text: u8) -> StoredEvent {
 struct StorageModel {
     metadata: Option<StoreMetadata>,
     events: std::collections::BTreeMap<crate::EventKey, StoredEvent>,
+    positions: std::collections::BTreeMap<LogPosition, crate::EventKey>,
     hashes: std::collections::HashMap<EventHash, crate::EventKey>,
 }
 
@@ -709,8 +723,8 @@ enum ExpectedStorageError {
     DuplicateHash,
 }
 
-fn assert_storage_error<E: Debug>(
-    result: Result<(), StorageError<E>>,
+fn assert_storage_error<T: Debug, E: Debug>(
+    result: Result<T, StorageError<E>>,
     expected: ExpectedStorageError,
 ) {
     match (result, expected) {
@@ -728,7 +742,7 @@ impl StorageModel {
         expected: StoreMetadata,
         event: StoredEvent,
         updated: StoreMetadata,
-    ) -> Result<(), ExpectedStorageError> {
+    ) -> Result<LogPosition, ExpectedStorageError> {
         if self.metadata.is_none() {
             return Err(ExpectedStorageError::MetadataMissing);
         }
@@ -742,10 +756,12 @@ impl StorageModel {
         if self.hashes.contains_key(&event.hash()) {
             return Err(ExpectedStorageError::DuplicateHash);
         }
+        let position = updated.log_head();
         self.hashes.insert(event.hash(), key);
+        self.positions.insert(position, key);
         self.events.insert(key, event);
         self.metadata = Some(updated);
-        Ok(())
+        Ok(position)
     }
 
     fn insert_remote(
@@ -767,10 +783,12 @@ impl StorageModel {
         if self.hashes.contains_key(&event.hash()) {
             return Err(ExpectedStorageError::DuplicateHash);
         }
+        let position = updated.log_head();
         self.hashes.insert(event.hash(), key);
+        self.positions.insert(position, key);
         self.events.insert(key, event);
         self.metadata = Some(updated);
-        Ok(RemoteInsert::Inserted)
+        Ok(RemoteInsert::Inserted(position))
     }
 }
 
@@ -800,7 +818,11 @@ where
                 lamport,
                 stale,
             } => {
-                let updated = metadata_for(actor, seq, lamport);
+                let current_head = model
+                    .metadata
+                    .map(|metadata| metadata.log_head())
+                    .unwrap_or(LogPosition::zero());
+                let updated = metadata_for(actor, seq, lamport).with_log_head(current_head);
                 let expected = model.metadata.unwrap_or(updated);
                 let expected_actual = if stale {
                     expected
@@ -832,17 +854,25 @@ where
                 } else {
                     expected
                 };
-                let updated = metadata_for(actor, seq, next_lamport).after_local_event(
-                    event.key().seq(),
-                    LamportCounter::new(u64::from(next_lamport)).unwrap(),
-                );
+                let next_log_head = actual_expected
+                    .log_head()
+                    .next()
+                    .expect("test histories stay below the log position limit");
+                let updated = metadata_for(actor, seq, next_lamport)
+                    .after_local_event(
+                        event.key().seq(),
+                        LamportCounter::new(u64::from(next_lamport)).unwrap(),
+                    )
+                    .with_log_head(next_log_head);
                 match (
                     model.append_local(actual_expected, event.clone(), updated),
                     storage.append_local(actual_expected, event, updated),
                 ) {
-                    (Ok(()), Ok(())) => {}
+                    (Ok(expected_position), Ok(actual_position)) => {
+                        assert_eq!(actual_position, expected_position)
+                    }
                     (Err(expected_error), actual) => assert_storage_error(actual, expected_error),
-                    (Ok(()), Err(error)) => {
+                    (Ok(_), Err(error)) => {
                         panic!("storage rejected expected success: {:?}", error)
                     }
                 }
@@ -855,10 +885,14 @@ where
                 next_lamport,
             } => {
                 let event = event_for(actor, seq, lamport, text);
-                let updated = model
-                    .metadata
-                    .unwrap_or_else(|| metadata_for(0, 0, 0))
-                    .with_lamport(LamportCounter::new(u64::from(next_lamport)).unwrap());
+                let current = model.metadata.unwrap_or_else(|| metadata_for(0, 0, 0));
+                let next_log_head = current
+                    .log_head()
+                    .next()
+                    .expect("test histories stay below the log position limit");
+                let updated = current
+                    .with_lamport(LamportCounter::new(u64::from(next_lamport)).unwrap())
+                    .with_log_head(next_log_head);
                 let expected = model.insert_remote(event.clone(), updated);
                 let actual = storage.insert_remote(event, updated);
                 match (expected, actual) {
@@ -923,4 +957,13 @@ where
             Some(event)
         );
     }
+    let expected_log: Vec<LoggedEvent> = model
+        .positions
+        .iter()
+        .map(|(position, key)| LoggedEvent::new(*position, model.events[key].clone()))
+        .collect();
+    assert_eq!(
+        storage.events_after(LogPosition::zero(), 100).unwrap(),
+        expected_log
+    );
 }

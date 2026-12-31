@@ -237,7 +237,7 @@ where
 
     assert!(matches!(
         store.accept_remote(remote.body(), remote.hash()).unwrap(),
-        crate::RemoteInsert::Inserted
+        crate::RemoteInsert::Inserted(_)
     ));
 
     let metadata = store.metadata().unwrap();
@@ -425,7 +425,7 @@ pub(crate) fn actor_streams_are_ordered_filtered_limited_and_isolated<F: Storage
         let event = encoded_remote_event(remote_actor, seq, 1, &format!("remote-{seq}"));
         assert!(matches!(
             store.accept_remote(event.body(), event.hash()).unwrap(),
-            crate::RemoteInsert::Inserted
+            crate::RemoteInsert::Inserted(_)
         ));
     }
 
@@ -505,7 +505,7 @@ pub(crate) fn mixed_local_and_remote_activity_preserves_counter_invariants<F: St
         store
             .accept_remote(high_remote.body(), high_remote.hash())
             .unwrap(),
-        crate::RemoteInsert::Inserted
+        crate::RemoteInsert::Inserted(_)
     ));
     assert_eq!(
         store.metadata().unwrap().last_local_seq(),
@@ -518,7 +518,7 @@ pub(crate) fn mixed_local_and_remote_activity_preserves_counter_invariants<F: St
         store
             .accept_remote(low_remote.body(), low_remote.hash())
             .unwrap(),
-        crate::RemoteInsert::Inserted
+        crate::RemoteInsert::Inserted(_)
     ));
     assert_eq!(
         store.metadata().unwrap().last_local_seq(),
@@ -571,7 +571,7 @@ pub(crate) fn failed_operations_do_not_consume_seq_or_advance_lamport<F: Storage
 
     assert!(matches!(
         store.accept_remote(remote.body(), remote.hash()).unwrap(),
-        crate::RemoteInsert::Inserted
+        crate::RemoteInsert::Inserted(_)
     ));
     let after_remote = store.metadata().unwrap();
     assert_eq!(after_remote.lamport().get(), 5);
@@ -815,6 +815,7 @@ struct EventStoreModel {
     local_actor: crate::ActorId,
     last_seq: Option<ActorSeq>,
     lamport: LamportCounter,
+    log_head: crate::LogPosition,
     events: std::collections::BTreeMap<crate::EventKey, crate::StoredEvent>,
     hashes: std::collections::HashMap<crate::EventHash, crate::EventKey>,
 }
@@ -825,6 +826,7 @@ impl EventStoreModel {
             local_actor: actor,
             last_seq: None,
             lamport: LamportCounter::zero(),
+            log_head: crate::LogPosition::zero(),
             events: std::collections::BTreeMap::new(),
             hashes: std::collections::HashMap::new(),
         }
@@ -860,6 +862,10 @@ pub(crate) fn generated_event_store_operations_match_model<F>(
                 assert_eq!(actual, expected);
                 model.last_seq = Some(seq);
                 model.lamport = LamportCounter::new(lamport).unwrap();
+                model.log_head = model
+                    .log_head
+                    .next()
+                    .expect("test histories stay below the log position limit");
                 model.hashes.insert(actual.hash(), actual.key());
                 model.events.insert(actual.key(), actual);
             }
@@ -886,6 +892,10 @@ pub(crate) fn generated_event_store_operations_match_model<F>(
                     Some(_) => crate::RemoteInsert::Conflict,
                     None => {
                         model.lamport = model.lamport.max(envelope.lamport());
+                        model.log_head = model
+                            .log_head
+                            .next()
+                            .expect("test histories stay below the log position limit");
                         model.hashes.insert(encoded.hash(), key);
                         model.events.insert(
                             key,
@@ -895,7 +905,7 @@ pub(crate) fn generated_event_store_operations_match_model<F>(
                                 encoded.hash(),
                             ),
                         );
-                        crate::RemoteInsert::Inserted
+                        crate::RemoteInsert::Inserted(model.log_head)
                     }
                 };
                 assert_eq!(
@@ -1020,5 +1030,6 @@ pub(crate) fn generated_event_store_operations_match_model<F>(
         assert_eq!(metadata.local_actor(), model.local_actor);
         assert_eq!(metadata.last_local_seq(), model.last_seq);
         assert_eq!(metadata.lamport(), model.lamport);
+        assert_eq!(metadata.log_head(), model.log_head);
     }
 }

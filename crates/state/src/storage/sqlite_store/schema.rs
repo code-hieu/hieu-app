@@ -6,6 +6,7 @@ diesel::table! {
         local_actor -> Binary,
         last_local_seq -> Nullable<BigInt>,
         lamport -> BigInt,
+        log_head -> BigInt,
     }
 }
 
@@ -15,6 +16,7 @@ diesel::table! {
         seq -> BigInt,
         hash -> Binary,
         body -> Binary,
+        log_position -> BigInt,
     }
 }
 

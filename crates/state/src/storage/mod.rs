@@ -23,6 +23,7 @@ pub struct StoreMetadata {
     local_actor: ActorId,
     last_local_seq: Option<ActorSeq>,
     lamport: LamportCounter,
+    log_head: LogPosition,
 }
 
 impl StoreMetadata {
@@ -32,6 +33,7 @@ impl StoreMetadata {
             local_actor,
             last_local_seq: None,
             lamport: LamportCounter::zero(),
+            log_head: LogPosition::zero(),
         }
     }
 
@@ -50,16 +52,38 @@ impl StoreMetadata {
         self.lamport
     }
 
-    pub(crate) const fn after_local_event(self, seq: ActorSeq, lamport: LamportCounter) -> Self {
+    /// The local insertion position of the most recently stored event.
+    pub const fn log_head(self) -> LogPosition {
+        self.log_head
+    }
+
+    pub(crate) fn after_local_event(self, seq: ActorSeq, lamport: LamportCounter) -> Self {
         Self {
             local_actor: self.local_actor,
             last_local_seq: Some(seq),
             lamport,
+            log_head: self
+                .log_head
+                .next()
+                .expect("log position availability checked before local append"),
         }
+    }
+
+    pub(crate) fn after_remote_event(self, lamport: LamportCounter) -> Self {
+        self.with_lamport(lamport).with_log_head(
+            self.log_head
+                .next()
+                .expect("log position availability checked before remote insert"),
+        )
     }
 
     pub(crate) const fn with_lamport(mut self, lamport: LamportCounter) -> Self {
         self.lamport = lamport;
+        self
+    }
+
+    pub(crate) const fn with_log_head(mut self, log_head: LogPosition) -> Self {
+        self.log_head = log_head;
         self
     }
 
@@ -68,6 +92,7 @@ impl StoreMetadata {
             local_actor,
             last_local_seq: None,
             lamport: self.lamport,
+            log_head: self.log_head,
         }
     }
 }
@@ -113,8 +138,8 @@ impl StoredEvent {
 /// Result of attempting to store a remote event.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RemoteInsert {
-    /// The event was new and inserted.
-    Inserted,
+    /// The event was new and inserted at the returned local position.
+    Inserted(LogPosition),
     /// The same key and hash were already stored.
     AlreadyPresent,
     /// The key was already stored with a different hash.
@@ -165,12 +190,13 @@ pub trait EventStorage {
     /// Atomically inserts a local event and advances local metadata.
     ///
     /// Metadata must still equal `expected` and the event key must be absent.
+    /// Returns the position assigned to the inserted event.
     fn append_local(
         &mut self,
         expected: StoreMetadata,
         event: StoredEvent,
         updated: StoreMetadata,
-    ) -> Result<(), StorageError<Self::BackendError>>;
+    ) -> Result<LogPosition, StorageError<Self::BackendError>>;
 
     /// Atomically classifies and inserts a remote event.
     ///
@@ -181,6 +207,13 @@ pub trait EventStorage {
         event: StoredEvent,
         updated: StoreMetadata,
     ) -> Result<RemoteInsert, StorageError<Self::BackendError>>;
+
+    /// Returns events in ascending local insertion order after `after`.
+    fn events_after(
+        &mut self,
+        after: LogPosition,
+        limit: usize,
+    ) -> Result<Vec<LoggedEvent>, StorageError<Self::BackendError>>;
 
     /// Looks up an event by its author and sequence.
     fn event(

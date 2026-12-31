@@ -5,13 +5,16 @@ use std::collections::{BTreeMap, HashMap};
 
 use crate::{ActorId, ActorSeq, EventHash, EventKey};
 
-use crate::storage::{EventStorage, RemoteInsert, StorageError, StoreMetadata, StoredEvent};
+use crate::storage::{
+    EventStorage, LogPosition, LoggedEvent, RemoteInsert, StorageError, StoreMetadata, StoredEvent,
+};
 
 /// In-memory append-only event storage for tests and non-persistent use.
 #[derive(Debug, Default)]
 pub struct MemoryEventStorage {
     metadata: Option<StoreMetadata>,
     events: BTreeMap<EventKey, StoredEvent>,
+    positions: BTreeMap<LogPosition, EventKey>,
     hash_index: HashMap<EventHash, EventKey>,
 }
 
@@ -53,7 +56,7 @@ impl EventStorage for MemoryEventStorage {
         expected: StoreMetadata,
         event: StoredEvent,
         updated: StoreMetadata,
-    ) -> Result<(), StorageError<Self::BackendError>> {
+    ) -> Result<LogPosition, StorageError<Self::BackendError>> {
         if self.metadata.is_none() {
             return Err(StorageError::MetadataMissing);
         }
@@ -67,10 +70,12 @@ impl EventStorage for MemoryEventStorage {
         if self.hash_index.contains_key(&event.hash()) {
             return Err(StorageError::DuplicateHash);
         }
+        let position = updated.log_head();
         self.hash_index.insert(event.hash(), key);
+        self.positions.insert(position, key);
         self.events.insert(key, event);
         self.metadata = Some(updated);
-        Ok(())
+        Ok(position)
     }
 
     fn insert_remote(
@@ -92,10 +97,33 @@ impl EventStorage for MemoryEventStorage {
         if self.hash_index.contains_key(&event.hash()) {
             return Err(StorageError::DuplicateHash);
         }
+        let position = updated.log_head();
         self.hash_index.insert(event.hash(), key);
+        self.positions.insert(position, key);
         self.events.insert(key, event);
         self.metadata = Some(updated);
-        Ok(RemoteInsert::Inserted)
+        Ok(RemoteInsert::Inserted(position))
+    }
+
+    fn events_after(
+        &mut self,
+        after: LogPosition,
+        limit: usize,
+    ) -> Result<Vec<LoggedEvent>, StorageError<Self::BackendError>> {
+        if limit == 0 {
+            return Ok(Vec::new());
+        }
+        Ok(self
+            .positions
+            .iter()
+            .filter(|(position, _)| **position > after)
+            .take(limit)
+            .filter_map(|(position, key)| {
+                self.events
+                    .get(key)
+                    .map(|event| LoggedEvent::new(*position, event.clone()))
+            })
+            .collect())
     }
 
     fn event(

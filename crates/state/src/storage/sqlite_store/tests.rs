@@ -89,6 +89,7 @@ fn metadata_rows_encode_and_decode_without_a_local_sequence() {
     assert_eq!(row.local_actor, (0u8..16).collect::<Vec<_>>());
     assert_eq!(row.last_local_seq, None);
     assert_eq!(row.lamport, 42);
+    assert_eq!(row.log_head, 0);
     assert_eq!(row.into_metadata().unwrap(), metadata);
 }
 
@@ -102,6 +103,7 @@ fn metadata_rows_preserve_signed_integer_counter_values() {
 
     assert_eq!(row.last_local_seq, Some(0x0102_0304_0506_0708));
     assert_eq!(row.lamport, 0x1112_1314_1516_1718);
+    assert_eq!(row.log_head, 1);
     assert_eq!(row.into_metadata().unwrap(), metadata);
 }
 
@@ -114,21 +116,31 @@ fn corrupt_metadata_rows_are_rejected() {
             local_actor: vec![0; 15],
             last_local_seq: Some(1),
             lamport: 0,
+            log_head: 0,
         },
         SqliteMetadataRow {
             local_actor: valid_actor.clone(),
             last_local_seq: Some(0),
             lamport: 0,
+            log_head: 0,
         },
         SqliteMetadataRow {
             local_actor: valid_actor.clone(),
             last_local_seq: Some(-1),
             lamport: 0,
+            log_head: 0,
+        },
+        SqliteMetadataRow {
+            local_actor: valid_actor.clone(),
+            last_local_seq: Some(1),
+            lamport: -1,
+            log_head: 0,
         },
         SqliteMetadataRow {
             local_actor: valid_actor,
             last_local_seq: Some(1),
-            lamport: -1,
+            lamport: 0,
+            log_head: -1,
         },
     ] {
         assert!(matches!(
@@ -194,32 +206,45 @@ fn event_rows_round_trip_and_validate_their_body_hash_and_key() {
     .unwrap();
     let encoded = crate::encode_event(&envelope).unwrap();
     let event = crate::StoredEvent::new(envelope, encoded.body().to_vec(), encoded.hash());
-    let row = SqliteEventRow::from_event(&event);
+    let position = crate::LogPosition::new(4).unwrap();
+    let row = SqliteEventRow::from_event(position, &event);
 
+    assert_eq!(row.log_position, 4);
     assert_eq!(row.actor_id, vec![5; 16]);
     assert_eq!(row.seq, 7);
     assert_eq!(row.hash, encoded.hash().as_bytes().to_vec());
     assert_eq!(row.body, encoded.body());
-    assert_eq!(row.clone().into_event().unwrap(), event);
+    assert_eq!(
+        row.clone().into_logged_event().unwrap().position(),
+        position
+    );
+    assert_eq!(row.clone().into_logged_event().unwrap().into_event(), event);
 
     let mut bad_body = row.clone();
     bad_body.body[0] ^= 1;
     assert!(matches!(
-        bad_body.into_event(),
+        bad_body.into_logged_event(),
         Err(SqliteStorageError::CorruptData(_))
     ));
 
     let mut bad_hash = row.clone();
     bad_hash.hash[0] ^= 1;
     assert!(matches!(
-        bad_hash.into_event(),
+        bad_hash.into_logged_event(),
+        Err(SqliteStorageError::CorruptData(_))
+    ));
+
+    let mut bad_position = row.clone();
+    bad_position.log_position = 0;
+    assert!(matches!(
+        bad_position.into_logged_event(),
         Err(SqliteStorageError::CorruptData(_))
     ));
 
     let mut bad_key = row;
     bad_key.seq += 1;
     assert!(matches!(
-        bad_key.into_event(),
+        bad_key.into_logged_event(),
         Err(SqliteStorageError::CorruptData(_))
     ));
 }
@@ -278,7 +303,7 @@ fn file_database_persists_metadata_events_and_fork_state() {
         .unwrap();
 
     let remote = stored_event(remote_actor, 4, 7, "remote");
-    let after_remote = after_local.with_lamport(LamportCounter::new(7).unwrap());
+    let after_remote = after_local.after_remote_event(LamportCounter::new(7).unwrap());
     storage.insert_remote(remote.clone(), after_remote).unwrap();
     let forked = after_remote.forked(forked_actor);
     storage.replace_metadata(after_remote, forked).unwrap();
@@ -336,7 +361,7 @@ fn failed_operations_leave_durable_state_unchanged() {
     ));
 
     let remote = stored_event(remote_actor, 1, 2, "remote");
-    let after_remote = after_local.with_lamport(LamportCounter::new(2).unwrap());
+    let after_remote = after_local.after_remote_event(LamportCounter::new(2).unwrap());
     storage.insert_remote(remote.clone(), after_remote).unwrap();
     let conflict = stored_event(remote_actor, 1, 3, "conflict");
     assert_eq!(
@@ -367,21 +392,26 @@ fn schema_constraints_reject_invalid_raw_rows() {
     let mut storage = SqliteEventStorage::open_in_memory().unwrap();
 
     for sql in [
-        "INSERT INTO events (actor_id, seq, hash, body)
-         VALUES (zeroblob(15), 1, zeroblob(32), zeroblob(1))",
-        "INSERT INTO events (actor_id, seq, hash, body)
-         VALUES (zeroblob(16), 0, zeroblob(32), zeroblob(1))",
-        "INSERT INTO events (actor_id, seq, hash, body)
-         VALUES (zeroblob(16), 1, zeroblob(31), zeroblob(1))",
+        "INSERT INTO events (actor_id, seq, hash, body, log_position)
+         VALUES (zeroblob(15), 1, zeroblob(32), zeroblob(1), 1)",
+        "INSERT INTO events (actor_id, seq, hash, body, log_position)
+         VALUES (zeroblob(16), 0, zeroblob(32), zeroblob(1), 1)",
+        "INSERT INTO events (actor_id, seq, hash, body, log_position)
+         VALUES (zeroblob(16), 1, zeroblob(31), zeroblob(1), 1)",
+        "INSERT INTO events (actor_id, seq, hash, body, log_position)
+         VALUES (zeroblob(16), 1, zeroblob(32), zeroblob(1), 0)",
         "INSERT INTO event_store_metadata
-             (singleton, local_actor, last_local_seq, lamport)
-         VALUES (1, zeroblob(15), NULL, 0)",
+             (singleton, local_actor, last_local_seq, lamport, log_head)
+         VALUES (1, zeroblob(15), NULL, 0, 0)",
         "INSERT INTO event_store_metadata
-             (singleton, local_actor, last_local_seq, lamport)
-         VALUES (1, zeroblob(16), 0, 0)",
+             (singleton, local_actor, last_local_seq, lamport, log_head)
+         VALUES (1, zeroblob(16), 0, 0, 0)",
         "INSERT INTO event_store_metadata
-             (singleton, local_actor, last_local_seq, lamport)
-         VALUES (1, zeroblob(16), NULL, -1)",
+             (singleton, local_actor, last_local_seq, lamport, log_head)
+         VALUES (1, zeroblob(16), NULL, -1, 0)",
+        "INSERT INTO event_store_metadata
+             (singleton, local_actor, last_local_seq, lamport, log_head)
+         VALUES (1, zeroblob(16), NULL, 0, -1)",
     ] {
         assert!(
             sql_query(sql).execute(&mut storage.connection).is_err(),
