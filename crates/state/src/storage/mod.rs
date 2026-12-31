@@ -29,11 +29,25 @@ pub struct StoreMetadata {
 impl StoreMetadata {
     /// Creates metadata for a new store with no local events.
     pub const fn new(local_actor: ActorId) -> Self {
+        Self::from_parts(
+            local_actor,
+            None,
+            LamportCounter::zero(),
+            LogPosition::zero(),
+        )
+    }
+
+    pub(crate) const fn from_parts(
+        local_actor: ActorId,
+        last_local_seq: Option<ActorSeq>,
+        lamport: LamportCounter,
+        log_head: LogPosition,
+    ) -> Self {
         Self {
             local_actor,
-            last_local_seq: None,
-            lamport: LamportCounter::zero(),
-            log_head: LogPosition::zero(),
+            last_local_seq,
+            lamport,
+            log_head,
         }
     }
 
@@ -58,42 +72,41 @@ impl StoreMetadata {
     }
 
     pub(crate) fn after_local_event(self, seq: ActorSeq, lamport: LamportCounter) -> Self {
-        Self {
-            local_actor: self.local_actor,
-            last_local_seq: Some(seq),
+        Self::from_parts(
+            self.local_actor,
+            Some(seq),
             lamport,
-            log_head: self
-                .log_head
+            self.log_head
                 .next()
                 .expect("log position availability checked before local append"),
-        }
+        )
     }
 
     pub(crate) fn after_remote_event(self, lamport: LamportCounter) -> Self {
-        self.with_lamport(lamport).with_log_head(
+        Self::from_parts(
+            self.local_actor,
+            self.last_local_seq,
+            lamport,
             self.log_head
                 .next()
                 .expect("log position availability checked before remote insert"),
         )
     }
 
+    #[cfg(test)]
     pub(crate) const fn with_lamport(mut self, lamport: LamportCounter) -> Self {
         self.lamport = lamport;
         self
     }
 
+    #[cfg(test)]
     pub(crate) const fn with_log_head(mut self, log_head: LogPosition) -> Self {
         self.log_head = log_head;
         self
     }
 
     pub(crate) const fn forked(self, local_actor: ActorId) -> Self {
-        Self {
-            local_actor,
-            last_local_seq: None,
-            lamport: self.lamport,
-            log_head: self.log_head,
-        }
+        Self::from_parts(local_actor, None, self.lamport, self.log_head)
     }
 }
 

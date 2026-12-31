@@ -65,17 +65,12 @@ impl SqliteMetadataRow {
             .transpose()?;
         let lamport = decode_lamport(self.lamport, "lamport")?;
         let log_head = decode_log_position(self.log_head, "log_head")?;
-        let metadata = StoreMetadata::new(local_actor);
-        let metadata = match last_local_seq {
-            Some(seq) => StoreMetadata {
-                local_actor: metadata.local_actor,
-                last_local_seq: Some(seq),
-                lamport,
-                log_head,
-            },
-            None => metadata.with_lamport(lamport).with_log_head(log_head),
-        };
-        Ok(metadata)
+        Ok(StoreMetadata::from_parts(
+            local_actor,
+            last_local_seq,
+            lamport,
+            log_head,
+        ))
     }
 }
 
