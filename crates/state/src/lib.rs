@@ -7,7 +7,7 @@ mod storage;
 mod translations;
 
 pub use actors::ActorId;
-pub use documents::{BlobId, DocumentId};
+pub use documents::{BlobId, DocumentId, DocumentIdError};
 pub use events::{
     ActorSeq, DecodedEvent, EncodedEvent, EventCodecError, EventDecodeError, EventDescriptor,
     EventEnvelope, EventEnvelopeError, EventHash, EventHashError, EventInteger, EventKey, EventMap,
